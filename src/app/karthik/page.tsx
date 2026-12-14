@@ -1,0 +1,142 @@
+import type { Metadata } from "next";
+import { CountUp } from "@/components/count-up";
+import { EquityCurve } from "@/components/equity-curve";
+import { fmtInr } from "@/components/format";
+import { AuditSection, ConditionsSection, CostSection, EmailsSection, HealthPanel, PlansSection } from "@/components/karthik-sections";
+import { KarthikKpis } from "@/components/live-panels";
+import { PaceMeter } from "@/components/pace-meter";
+import { PositionsGrid } from "@/components/positions-grid";
+import { Reveal } from "@/components/reveal";
+import { SectionNav } from "@/components/section-nav";
+import { SessionCalendar } from "@/components/session-calendar";
+import { TradesTable, type AnyRow } from "@/components/trades-table";
+import { TrustGauge, TrustMoves } from "@/components/trust-gauge";
+import { currentConditions } from "@/lib/store";
+import { EVENT_LABEL } from "@/lib/strategy/plan";
+import { nyDate } from "@/lib/time";
+import { getKarthikView, START_EQUITY, type SourceView, type TrustMove } from "@/lib/views";
+import { getData } from "../_lib/data";
+
+export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Karthik: the full picture" };
+
+const NAV = [
+  { id: "overview", label: "Overview" },
+  { id: "trades", label: "Trades" },
+  { id: "plan", label: "Today's plan" },
+  { id: "positions", label: "Positions" },
+  { id: "sources", label: "Sources & learning" },
+  { id: "conditions", label: "Conditions" },
+  { id: "emails", label: "Emails" },
+  { id: "cost", label: "Cost" },
+  { id: "audit", label: "Audit" },
+];
+
+/** Trust of a source at a moment: the "after" value of the latest change before it, else the starting trust. Trust only changes when a trade closes. */
+function trustAt(sourceId: string | null, ts: string | null, sources: SourceView[], moves: TrustMove[]): number | null {
+  if (!sourceId) return null;
+  const s = sources.find((x) => x.id === sourceId);
+  if (!s) return null;
+  if (!ts) return s.trust;
+  const mine = moves.filter((m) => m.sourceId === sourceId).sort((a, b) => a.ts.localeCompare(b.ts));
+  let v = s.priorTrust;
+  for (const m of mine) if (m.ts <= ts) v = m.trustAfter;
+  return v;
+}
+
+function Head({ id, title, lede }: { id: string; title: string; lede?: string }) {
+  return (
+    <header className="sechead">
+      <h2 id={`${id}-h`}>{title}</h2>
+      {lede && <p className="sechead__lede">{lede}</p>}
+    </header>
+  );
+}
+
+export default async function KarthikPage() {
+  const now = new Date();
+  const db = await getData();
+  const [v, cond] = await Promise.all([getKarthikView(db, now), currentConditions(db, now)]);
+  const today = nyDate(now);
+  const latestCost = v.cost[0];
+  const hasTraded = v.trades.some((t) => t.entryAt != null);
+
+  const rows: AnyRow[] = [
+    ...v.trades.map<AnyRow>((t) => ({ kind: "trade", trade: t, eventLabel: t.eventType ? EVENT_LABEL[t.eventType] ?? null : null, trustAtTime: trustAt(t.sourceId, t.entryAt ?? t.createdAt, v.sources, v.trustMoves), trustNow: v.sources.find((s) => s.id === t.sourceId)?.trust ?? null })),
+    ...v.plans.flatMap((p) => p.skipped.map<AnyRow>((s, i) => ({ kind: "skipped", key: `s-${p.tradeDate}-${s.ticker}-${i}`, date: p.tradeDate, ticker: s.ticker, title: s.title, score: s.score, why: s.why }))),
+  ];
+
+  return (
+    <div className="wrap page">
+      <Reveal className="pagehead">
+        <p className="eyebrow">For Karthik, investment head</p>
+        <h1>The full picture</h1>
+        <p className="lede">Every trade with its written reason and the news behind it, what the system costs to run, how the sources are earning trust, and every email and rule change on the record.</p>
+      </Reveal>
+
+      <SectionNav items={NAV} />
+
+      <section id="overview" className="section" aria-labelledby="overview-h">
+        <Head id="overview" title="Overview" />
+        <KarthikKpis
+          initial={v.live}
+          costLabel="Cost, latest day"
+          costValue={latestCost ? <><CountUp value={latestCost.totalUsd} kind="usd4" duration={0.9} /> <span className="muted small">{fmtInr(latestCost.totalInr)}</span></> : <span className="muted">No calls yet</span>}
+        />
+        <div className="split">
+          <div className="card chart-card">
+            <header className="card__head"><h3>Portfolio value over time</h3><span className="muted small">Hover, touch or use the arrow keys to read a point</span></header>
+            <EquityCurve points={v.curve} baseline={START_EQUITY} baselineLabel="Start" />
+          </div>
+          <div className="stack">
+            <div className="card"><header className="card__head"><h3>Pace toward the target</h3></header><PaceMeter pace={v.pace} /></div>
+            <div className="card"><header className="card__head"><h3>Sessions</h3></header><SessionCalendar pilotStart={v.pace.pilotStart} pilotEnd={v.pace.pilotEnd} today={today} trades={v.trades} plans={v.plans} /></div>
+          </div>
+        </div>
+        <HealthPanel h={v.health} now={now} />
+      </section>
+
+      <section id="trades" className="section" aria-labelledby="trades-h">
+        <Head id="trades" title="Trades" lede="Select any row to read the full reason, the sentence from the article, the source and how much we trusted it at the time." />
+        <TradesTable rows={rows} hasEverTraded={hasTraded} />
+      </section>
+
+      <section id="plan" className="section" aria-labelledby="plan-h">
+        <Head id="plan" title="Today's plan" lede="What the desk chose each morning, what it passed over, and on a quiet day, why it chose not to trade." />
+        <PlansSection plans={v.plans} today={today} />
+      </section>
+
+      <section id="positions" className="section" aria-labelledby="positions-h">
+        <Head id="positions" title="Positions" lede="Each ring counts the trading days left before the position must be sold." />
+        <PositionsGrid initial={v.live} maxDays={cond.params.maxHoldTradingDays} hasTraded={hasTraded} />
+      </section>
+
+      <section id="sources" className="section" aria-labelledby="sources-h">
+        <Head id="sources" title="Sources & learning" lede="Every news source starts at 50% trust. When a trade closes, the source behind it earns or loses trust, and the system gives its next headlines more or less weight." />
+        <div className="grid grid--3">{v.sources.map((s) => <TrustGauge key={s.id} s={s} />)}</div>
+        <h3 className="sub sub--space">Recent trust changes</h3>
+        <TrustMoves moves={v.trustMoves} />
+      </section>
+
+      <section id="conditions" className="section" aria-labelledby="conditions-h">
+        <Head id="conditions" title="Conditions" lede="Karthik's emailed changes become new versions of the rules. The 10% single-stock cap, the paper-only account and the no-borrowing rule cannot be changed by email." />
+        <ConditionsSection items={v.conditions} />
+      </section>
+
+      <section id="emails" className="section" aria-labelledby="emails-h">
+        <Head id="emails" title="Emails" lede="Reports sent, instructions received, and what was done with each." />
+        <EmailsSection emails={v.emails} />
+      </section>
+
+      <section id="cost" className="section" aria-labelledby="cost-h">
+        <Head id="cost" title="Cost of running the system" lede="Daily model usage, in dollars and rupees." />
+        <CostSection cost={v.cost} />
+      </section>
+
+      <section id="audit" className="section" aria-labelledby="audit-h">
+        <Head id="audit" title="Audit trail" lede="An append-only record of what the system did and why. Newest first." />
+        <AuditSection audit={v.audit} />
+      </section>
+    </div>
+  );
+}

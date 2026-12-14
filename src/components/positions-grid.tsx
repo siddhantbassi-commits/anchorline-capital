@@ -16,11 +16,14 @@ export function ExitRing({ daysLeft, maxDays }: { daysLeft: number | null; maxDa
   const color = daysLeft == null ? "var(--mute2)" : urgent ? "var(--loss)" : warn ? "var(--amber)" : "var(--brass)";
   return (
     <div className="ring" role="img" aria-label={daysLeft == null ? "Exit date not recorded" : urgent ? "Must be sold today" : `${daysLeft} trading day${daysLeft === 1 ? "" : "s"} left before this must be sold`}>
-      <svg width="68" height="68" viewBox="0 0 68 68" aria-hidden="true">
-        <circle cx="34" cy="34" r={r} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="5" />
-        <motion.circle cx="34" cy="34" r={r} fill="none" stroke={color} strokeWidth="5" strokeLinecap="round" transform="rotate(-90 34 34)" strokeDasharray={c} initial={reduce ? false : { strokeDashoffset: c }} animate={{ strokeDashoffset: c * (1 - frac) }} transition={{ duration: 1.1, ease: [0.22, 1, 0.36, 1] }} />
-      </svg>
-      <span className="ring__txt"><strong className="num">{daysLeft == null ? "–" : daysLeft}</strong><small>{daysLeft === 0 ? "sell today" : "days left"}</small></span>
+      <div className="ring__dial">
+        <svg width="68" height="68" viewBox="0 0 68 68" aria-hidden="true">
+          <circle cx="34" cy="34" r={r} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="5" />
+          <motion.circle cx="34" cy="34" r={r} fill="none" stroke={color} strokeWidth="5" strokeLinecap="round" transform="rotate(-90 34 34)" strokeDasharray={c} initial={reduce ? false : { strokeDashoffset: c }} animate={{ strokeDashoffset: c * (1 - frac) }} transition={{ duration: 1.1, ease: [0.22, 1, 0.36, 1] }} />
+        </svg>
+        <strong className="num" aria-hidden="true">{daysLeft == null ? "\u2013" : daysLeft}</strong>
+      </div>
+      <span className="ring__cap" aria-hidden="true">{daysLeft === 0 ? "sell today" : daysLeft === 1 ? "day left" : "days left"}</span>
     </div>
   );
 }

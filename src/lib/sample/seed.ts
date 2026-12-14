@@ -111,10 +111,15 @@ const g = globalThis as unknown as { __anchorSampleSeed?: Promise<void> };
 /** Seeds once per process, and only for an in-memory development database. */
 export function ensureSampleSeed(db: Db): Promise<void> {
   if (!isSampleMode() || db.kind !== "pglite") return Promise.resolve();
-  g.__anchorSampleSeed ??= seedSample(db).catch((e) => {
-    g.__anchorSampleSeed = undefined;
-    throw e;
-  });
+  if (!g.__anchorSampleSeed) {
+    g.__anchorSampleSeed = seedSample(db).then(
+      () => undefined,
+      (e) => {
+        g.__anchorSampleSeed = undefined;
+        throw e;
+      },
+    );
+  }
   return g.__anchorSampleSeed;
 }
 
@@ -255,7 +260,7 @@ export async function seedSample(db: Db, now = new Date()): Promise<{ trades: nu
       const n = Math.max(1, pts.length);
       for (let k = 0; k < pts.length; k++) {
         const f = (k + 1) / (b === 0 ? times.length : n);
-        const noise = (b === 0 && k === pts.length - 1 ? 0 : (rand() - 0.5) * 210) * Math.sin(Math.PI * Math.min(1, f));
+        const noise = (b === 0 && k === pts.length - 1 ? 0 : (rand() - 0.5) * 110) * Math.sin(Math.PI * Math.min(1, f));
         await snapIns(pts[k], prev + (target - prev) * Math.min(1, f) + noise);
       }
       if (b !== 0) prev = target;
