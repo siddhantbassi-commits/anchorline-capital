@@ -86,8 +86,9 @@ export class FakeBroker implements Broker {
     const o = this.orders.find((x) => x.id === id);
     return o ? { ...o } : null;
   }
-  async listOrders(): Promise<BrokerOrder[]> {
-    return this.orders.map((o) => ({ ...o }));
+  async listOrders(opts: { status: "open" | "closed" | "all" } = { status: "all" }): Promise<BrokerOrder[]> {
+    const isOpen = (o: BrokerOrder): boolean => ["new", "accepted", "partially_filled", "pending_new", "held"].includes(o.status);
+    return this.orders.filter((o) => opts.status === "all" || (opts.status === "open" ? isOpen(o) : !isOpen(o))).map((o) => ({ ...o }));
   }
   async cancelOrder(id: string): Promise<void> {
     const o = this.orders.find((x) => x.id === id);

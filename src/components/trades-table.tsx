@@ -126,7 +126,7 @@ function RowShell({ k, isOpen, panelId, onToggle, cells, detail }: { k: string; 
   return (
     <>
       <tr className={`trow ${isOpen ? "is-open" : ""}`}>{cells}</tr>
-      <tr className="tdetail" hidden={!isOpen}>
+      <tr className="tdetail">
         <td colSpan={6}>
           <AnimatePresence initial={false}>
             {isOpen && (

@@ -250,6 +250,13 @@ export async function closeTrade(q: Queryable, broker: Broker, t: TradeRow, reas
   }
   const qty = Math.min(t.qty, held.qty);
   try {
+    // Never send a second sell for shares that already have a sell order working: that could turn into a short sale.
+    const working = (await broker.listOrders({ status: "open" })).filter((o) => o.symbol.toUpperCase() === t.ticker.toUpperCase() && o.side === "sell");
+    if (working.length > 0) {
+      await q.query("update anchor.trades set status = 'closing', exit_order_id = coalesce(exit_order_id, $2), exit_reason = coalesce(exit_reason, $3), updated_at = now() where id = $1", [t.id, working[0].id, reason]);
+      await audit(q, "order", `A sell for ${t.ticker} is already working (order ${working[0].id}); not sending another.`);
+      return true;
+    }
     const o = await broker.submitOrder({ symbol: t.ticker, side: "sell", qty, type: "market", timeInForce: "day", clientOrderId: `al-${t.id}-sell-${Date.now()}` });
     await recordOrder(q, t.id, o);
     await q.query("update anchor.trades set status = 'closing', exit_order_id = $2, exit_reason = $3, updated_at = now() where id = $1", [t.id, o.id, reason]);

@@ -27,7 +27,7 @@ const M = (h: number, m = 0): number => h * 60 + m;
 export async function runTick(q: Queryable, broker: Broker | null, now = new Date(), only?: string): Promise<TickReport> {
   const env = getEnv();
   const rep: TickReport = { at: now.toISOString(), steps: {}, errors: [] };
-  if (!(await acquireLease(q, "tick", 50))) return { ...rep, skipped: "another tick is running" };
+  if (!(await acquireLease(q, "tick", 100))) return { ...rep, skipped: "another tick is running" };
   const step = async (name: string, fn: () => Promise<unknown>): Promise<void> => {
     if (only && only !== name) return;
     try {
