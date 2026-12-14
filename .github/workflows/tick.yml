@@ -1,0 +1,35 @@
+name: Worker tick
+
+# Safety net: GitHub's scheduler is best effort. The primary scheduler is Supabase pg_cron (every minute).
+# Every step of the worker is idempotent, so a duplicate or late tick never double-trades.
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: worker-tick
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Call the worker
+        env:
+          APP_URL: ${{ secrets.APP_URL || vars.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$APP_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "::warning::APP_URL or CRON_SECRET is not configured; skipping."
+            exit 0
+          fi
+          code=$(curl -sS -o /tmp/tick.json -w "%{http_code}" --max-time 280 --retry 2 --retry-delay 5 \
+            -X POST -H "x-cron-secret: ${CRON_SECRET}" "${APP_URL%/}/api/worker/tick" || echo "000")
+          echo "HTTP ${code}"
+          head -c 600 /tmp/tick.json 2>/dev/null || true
+          echo
+          exit 0

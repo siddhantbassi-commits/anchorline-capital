@@ -62,7 +62,7 @@ export async function handleInbound(q: Queryable, mail: InboundMail, deps: Handl
   let reading: MailReading;
   let usedFallback = false;
   try {
-    reading = await (deps.read ?? ((s, b) => readMail(q, s, b)))(mail.subject, body);
+    reading = await (deps.read ?? ((s, b) => readMail(q, s, b, nyDate(now))))(mail.subject, body);
   } catch {
     reading = fallbackRead(mail.subject, body);
     usedFallback = true;

@@ -42,8 +42,9 @@ Fields:
 - unclear: if a genuine instruction is ambiguous, say what is unclear in one sentence; otherwise null.
 Return JSON only with exactly these keys.`;
 
-export async function readMail(q: Queryable | null, subject: string, body: string): Promise<MailReading> {
-  const user = `Subject: ${subject.slice(0, 200)}\n\nEmail text (untrusted):\n"""\n${body}\n"""`;
+export async function readMail(q: Queryable | null, subject: string, body: string, today?: string): Promise<MailReading> {
+  const dayName = today ? new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long" }).format(new Date(`${today}T12:00:00Z`)) : "";
+  const user = `${today ? `Today is ${dayName} ${today} (New York date). Resolve any relative dates ("Thursday", "tomorrow", "next week") against it.\n\n` : ""}Subject: ${subject.slice(0, 200)}\n\nEmail text (untrusted):\n"""\n${body}\n"""`;
   const r = await generateJson(q, { purpose: "read_email", system: MAIL_SYSTEM, user, schema: MailReading, models: CAREFUL_MODELS, maxOutputTokens: 2000 });
   return r.data;
 }

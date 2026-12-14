@@ -241,6 +241,11 @@ export function setBrokerForTests(b: Broker | null): void {
 }
 export function getBroker(): Broker {
   if (override) return override;
+  if (process.env.SAMPLE_DATA === "1") {
+    // Development sample data only (the module re-checks: not production, not Vercel, no DATABASE_URL).
+    const sample = (require("../sample/sample-broker") as typeof import("../sample/sample-broker")).sampleBrokerIfEnabled();
+    if (sample) return sample;
+  }
   if (!cached) cached = new AlpacaBroker();
   return cached;
 }

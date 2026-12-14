@@ -17,8 +17,8 @@ process.env.REPORT_TO = "squad_1@pg27.mesaschool.co";
 let db: Db;
 let uid = 1;
 const mail = (over: Partial<InboundMail> = {}): InboundMail => ({ uid: uid++, messageId: `<m${uid}@x>`, inReplyTo: null, from: "squad_1@pg27.mesaschool.co", fromName: "Karthik", to: "pilot@example.org", subject: "Change of conditions", text: "x", date: new Date(), autoSubmitted: false, authResults: null, ...over });
-const reading = (r: Partial<MailReading>) => async () => MailReading.parse({ intent: "conditions_change", claimed_author: "karthik", changes: {}, forbidden_requests: [], summary: "test", ...r });
-type MailReading = ReturnType<typeof MailReading.parse>;
+const reading = (r: Partial<MailReadingT>) => async () => MailReading.parse({ intent: "conditions_change", claimed_author: "karthik", changes: {}, forbidden_requests: [], summary: "test", ...r });
+type MailReadingT = ReturnType<typeof MailReading.parse>;
 
 beforeEach(async () => {
   db = await createMigratedPglite();

@@ -1,0 +1,184 @@
+"use client";
+
+import { AnimatePresence, motion } from "motion/react";
+import { ChevronDown, ExternalLink } from "lucide-react";
+import { useId, useMemo, useState } from "react";
+import type { TradeView } from "@/lib/views";
+import { exitLabel, exitShort, fmtDate, fmtDateTime, fmtSignedPct, fmtSignedUsd, fmtUsd, STATUS_LABEL, tone } from "./format";
+
+export interface TradeRow {
+  kind: "trade";
+  trade: TradeView;
+  eventLabel: string | null;
+  trustAtTime: number | null;
+  trustNow: number | null;
+}
+export interface SkippedRow {
+  kind: "skipped";
+  key: string;
+  date: string;
+  ticker: string;
+  title: string;
+  score: number;
+  why: string;
+}
+export type AnyRow = TradeRow | SkippedRow;
+
+type Filter = "all" | "open" | "closed" | "not-taken";
+const OPEN = new Set(["open", "closing", "submitted"]);
+const NOT_TAKEN = new Set(["cancelled", "failed", "planned"]);
+const pct = (v: number): string => `${Math.round(v * 100)}%`;
+
+const inFilter = (r: AnyRow, f: Filter): boolean => {
+  if (f === "all") return r.kind === "trade";
+  if (r.kind === "skipped") return f === "not-taken";
+  if (f === "open") return OPEN.has(r.trade.status);
+  if (f === "closed") return r.trade.status === "closed";
+  return NOT_TAKEN.has(r.trade.status);
+};
+
+export function TradesTable({ rows, hasEverTraded }: { rows: AnyRow[]; hasEverTraded: boolean }) {
+  const [filter, setFilter] = useState<Filter>("all");
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const uid = useId();
+  const counts = useMemo(() => ({ all: rows.filter((r) => inFilter(r, "all")).length, open: rows.filter((r) => inFilter(r, "open")).length, closed: rows.filter((r) => inFilter(r, "closed")).length, "not-taken": rows.filter((r) => inFilter(r, "not-taken")).length }), [rows]);
+  const shown = rows.filter((r) => inFilter(r, filter));
+  const tabs: { id: Filter; label: string }[] = [{ id: "all", label: "All" }, { id: "open", label: "Open" }, { id: "closed", label: "Closed" }, { id: "not-taken", label: "Not taken" }];
+  const key = (r: AnyRow) => (r.kind === "trade" ? `t${r.trade.id}` : r.key);
+
+  return (
+    <div>
+      <div className="filters" role="group" aria-label="Filter trades">
+        {tabs.map((t) => (
+          <button key={t.id} type="button" className={`filter ${filter === t.id ? "is-on" : ""}`} aria-pressed={filter === t.id} onClick={() => { setFilter(t.id); setOpenKey(null); }}>
+            {t.label} <span className="filter__n num">{counts[t.id]}</span>
+          </button>
+        ))}
+      </div>
+
+      {shown.length === 0 ? (
+        <div className="empty">
+          <p className="empty__title">{!hasEverTraded && filter !== "not-taken" ? "The system has not traded yet" : `No ${filter === "not-taken" ? "ideas that were passed over" : filter === "all" ? "trades" : `${filter} trades`} to show`}</p>
+          <p>{!hasEverTraded && filter !== "not-taken" ? "First orders are placed at the US open (9:30 AM New York). Every trade will appear here with its written reason and the news behind it." : filter === "not-taken" ? "Ideas the system read but did not act on, and the reason for each, appear here." : "Try another filter."}</p>
+        </div>
+      ) : (
+        <table className="tbl trades">
+          <caption className="sr-only">Trades with their status, entry, exit and result. Select a row to read the full reason.</caption>
+          <thead>
+            <tr><th scope="col">Stock</th><th scope="col">Status</th><th scope="col">Bought</th><th scope="col">Sold</th><th scope="col" className="r">Result</th><th scope="col">Source</th></tr>
+          </thead>
+          <tbody>
+            {shown.map((r) => {
+              const k = key(r);
+              const isOpen = openKey === k;
+              const panelId = `${uid}-${k}`;
+              if (r.kind === "skipped") {
+                return (
+                  <RowShell key={k} k={k} isOpen={isOpen} panelId={panelId} onToggle={() => setOpenKey(isOpen ? null : k)}
+                    cells={<>
+                      <td data-label="Stock"><Toggle isOpen={isOpen} panelId={panelId} onClick={() => setOpenKey(isOpen ? null : k)}><b className="tkr">{r.ticker}</b><small>Idea on {fmtDate(r.date)}</small></Toggle></td>
+                      <td data-label="Status"><span className="badge badge--mute">Not taken</span></td>
+                      <td data-label="Bought" className="muted">Not bought</td>
+                      <td data-label="Sold" className="muted">n/a</td>
+                      <td data-label="Result" className="r muted">n/a</td>
+                      <td data-label="Source" className="muted">Score <span className="num">{r.score.toFixed(2)}</span></td>
+                    </>}
+                    detail={<div className="detail__grid"><section><h4>Why it was passed over</h4><p className="detail__reason">{r.why}</p></section><section><h4>The headline</h4><p>{r.title}</p><p className="muted">Score <span className="num">{r.score.toFixed(2)}</span></p></section></div>}
+                  />
+                );
+              }
+              const t = r.trade;
+              const open = OPEN.has(t.status);
+              const closed = t.status === "closed";
+              const tn = tone(t.pnl);
+              return (
+                <RowShell key={k} k={k} isOpen={isOpen} panelId={panelId} onToggle={() => setOpenKey(isOpen ? null : k)}
+                  cells={<>
+                    <td data-label="Stock"><Toggle isOpen={isOpen} panelId={panelId} onClick={() => setOpenKey(isOpen ? null : k)}><b className="tkr">{t.ticker}</b><small>{t.company ?? ""}</small></Toggle></td>
+                    <td data-label="Status"><span className={`badge ${closed ? (tn === "gain" ? "badge--gain" : tn === "loss" ? "badge--loss" : "badge--mute") : open ? "badge--brass" : "badge--mute"}`}>{STATUS_LABEL[t.status] ?? t.status}</span></td>
+                    <td data-label="Bought">{t.entryAt ? <><span>{fmtDate(t.entryAt)}</span><small className="num">{t.qty} &times; {t.entryPrice != null ? fmtUsd(t.entryPrice) : "n/a"}</small></> : <span className="muted">Not bought</span>}</td>
+                    <td data-label="Sold">{closed && t.exitAt ? <><span>{fmtDate(t.exitAt)}</span><small className="num">{t.exitPrice != null ? fmtUsd(t.exitPrice) : ""} &middot; {exitShort(t.exitReason)}</small></> : open ? <><span className="muted">Holding</span><small>Sell by {t.exitBy ? fmtDate(t.exitBy) : "n/a"}</small></> : <span className="muted">n/a</span>}</td>
+                    <td data-label="Result" className="r">{closed && t.pnl != null ? <><span className={`num tone-${tn}`}>{fmtSignedUsd(t.pnl)}</span><small className={`num tone-${tn}`}>{t.returnPct != null ? fmtSignedPct(t.returnPct) : ""}</small></> : <span className="muted">{open ? "In progress" : "n/a"}</span>}</td>
+                    <td data-label="Source"><span>{t.sourceName ?? "n/a"}</span><small className="num">Score {t.score != null ? t.score.toFixed(2) : "n/a"}</small></td>
+                  </>}
+                  detail={<TradeDetail r={r} />}
+                />
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
+function Toggle({ isOpen, panelId, onClick, children }: { isOpen: boolean; panelId: string; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button type="button" className="rowbtn" aria-expanded={isOpen} aria-controls={panelId} onClick={onClick}>
+      <ChevronDown size={16} aria-hidden="true" className="rowbtn__chev" />
+      <span className="rowbtn__txt">{children}</span>
+    </button>
+  );
+}
+
+function RowShell({ k, isOpen, panelId, onToggle, cells, detail }: { k: string; isOpen: boolean; panelId: string; onToggle: () => void; cells: React.ReactNode; detail: React.ReactNode }) {
+  void k; void onToggle;
+  return (
+    <>
+      <tr className={`trow ${isOpen ? "is-open" : ""}`}>{cells}</tr>
+      <tr className="tdetail" hidden={!isOpen}>
+        <td colSpan={6}>
+          <AnimatePresence initial={false}>
+            {isOpen && (
+              <motion.div id={panelId} role="region" aria-label="Trade details" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }} style={{ overflow: "hidden" }}>
+                <div className="detail">{detail}</div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </td>
+      </tr>
+    </>
+  );
+}
+
+function TradeDetail({ r }: { r: TradeRow }) {
+  const t = r.trade;
+  const taken = t.entryAt != null;
+  return (
+    <div className="detail__grid">
+      <section>
+        <h4>{taken ? "Why we bought" : "Why it was proposed"}</h4>
+        <p className="detail__reason">{t.reason}</p>
+        {t.note && <p className="detail__note"><b>{taken ? "Note" : "Why it did not happen"}:</b> {t.note}</p>}
+        {t.quote && (
+          <>
+            <h4>What the article said</h4>
+            <blockquote className="detail__quote">&ldquo;{t.quote}&rdquo;</blockquote>
+          </>
+        )}
+        {t.newsUrl ? (
+          <p className="detail__link">
+            {t.newsTitle && <span className="detail__headline">{t.newsTitle}</span>}
+            <a className="btn btn--ghost" href={t.newsUrl} target="_blank" rel="noopener noreferrer">Open the news article <ExternalLink size={14} aria-hidden="true" /></a>
+          </p>
+        ) : (
+          <p className="muted">No article link was recorded for this trade.</p>
+        )}
+      </section>
+      <section>
+        <h4>The facts</h4>
+        <dl className="facts">
+          <div><dt>Source</dt><dd>{t.sourceName ?? "n/a"}</dd></div>
+          <div><dt>Source trust</dt><dd className="num">{r.trustAtTime != null ? <>{pct(r.trustAtTime)} at the time{r.trustNow != null && Math.round(r.trustNow * 100) !== Math.round(r.trustAtTime * 100) ? `, ${pct(r.trustNow)} now` : ""}</> : "n/a"}</dd></div>
+          <div><dt>Score</dt><dd className="num">{t.score != null ? t.score.toFixed(2) : "n/a"}</dd></div>
+          <div><dt>Kind of news</dt><dd>{r.eventLabel ?? t.eventType ?? "n/a"}</dd></div>
+          {taken && <div><dt>Entry</dt><dd className="num">{fmtDateTime(t.entryAt)} at {t.entryPrice != null ? fmtUsd(t.entryPrice) : "n/a"} &times; {t.qty}</dd></div>}
+          {t.status === "closed" && <div><dt>Exit</dt><dd><span className="num">{fmtDateTime(t.exitAt)} at {t.exitPrice != null ? fmtUsd(t.exitPrice) : "n/a"}</span><br />{exitLabel(t.exitReason)}</dd></div>}
+          {taken && t.status !== "closed" && t.exitBy && <div><dt>Must be sold by</dt><dd>{fmtDate(t.exitBy)}</dd></div>}
+          {t.status === "closed" && t.pnl != null && <div><dt>Result</dt><dd className={`num tone-${tone(t.pnl)}`}>{fmtSignedUsd(t.pnl)}{t.returnPct != null ? ` (${fmtSignedPct(t.returnPct)})` : ""}</dd></div>}
+          {t.conditionsVersion != null && <div><dt>Rules in force</dt><dd>Conditions version {t.conditionsVersion}</dd></div>}
+        </dl>
+      </section>
+    </div>
+  );
+}
