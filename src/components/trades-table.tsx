@@ -1,6 +1,5 @@
 "use client";
 
-import { AnimatePresence, motion } from "motion/react";
 import { ChevronDown, ExternalLink } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 import type { TradeView } from "@/lib/views";
@@ -77,11 +76,11 @@ export function TradesTable({ rows, hasEverTraded }: { rows: AnyRow[]; hasEverTr
                   <RowShell key={k} k={k} isOpen={isOpen} panelId={panelId} onToggle={() => setOpenKey(isOpen ? null : k)}
                     cells={<>
                       <td data-label="Stock"><Toggle isOpen={isOpen} panelId={panelId} onClick={() => setOpenKey(isOpen ? null : k)}><b className="tkr">{r.ticker}</b><small>Idea on {fmtDate(r.date)}</small></Toggle></td>
-                      <td data-label="Status"><span className="badge badge--mute">Not taken</span></td>
-                      <td data-label="Bought" className="muted">Not bought</td>
-                      <td data-label="Sold" className="muted">n/a</td>
-                      <td data-label="Result" className="r muted">n/a</td>
-                      <td data-label="Source" className="muted">Score <span className="num">{r.score.toFixed(2)}</span></td>
+                      <td data-label="Status"><div className="cell"><span className="badge badge--mute">Not taken</span></div></td>
+                      <td data-label="Bought" className="muted"><div className="cell">Not bought</div></td>
+                      <td data-label="Sold" className="muted"><div className="cell">n/a</div></td>
+                      <td data-label="Result" className="r muted"><div className="cell">n/a</div></td>
+                      <td data-label="Source" className="muted"><div className="cell">Score <span className="num">{r.score.toFixed(2)}</span></div></td>
                     </>}
                     detail={<div className="detail__grid"><section><h4>Why it was passed over</h4><p className="detail__reason">{r.why}</p></section><section><h4>The headline</h4><p>{r.title}</p><p className="muted">Score <span className="num">{r.score.toFixed(2)}</span></p></section></div>}
                   />
@@ -95,11 +94,11 @@ export function TradesTable({ rows, hasEverTraded }: { rows: AnyRow[]; hasEverTr
                 <RowShell key={k} k={k} isOpen={isOpen} panelId={panelId} onToggle={() => setOpenKey(isOpen ? null : k)}
                   cells={<>
                     <td data-label="Stock"><Toggle isOpen={isOpen} panelId={panelId} onClick={() => setOpenKey(isOpen ? null : k)}><b className="tkr">{t.ticker}</b><small>{t.company ?? ""}</small></Toggle></td>
-                    <td data-label="Status"><span className={`badge ${closed ? (tn === "gain" ? "badge--gain" : tn === "loss" ? "badge--loss" : "badge--mute") : open ? "badge--brass" : "badge--mute"}`}>{STATUS_LABEL[t.status] ?? t.status}</span></td>
-                    <td data-label="Bought">{t.entryAt ? <><span>{fmtDate(t.entryAt)}</span><small className="num">{t.qty} &times; {t.entryPrice != null ? fmtUsd(t.entryPrice) : "n/a"}</small></> : <span className="muted">Not bought</span>}</td>
-                    <td data-label="Sold">{closed && t.exitAt ? <><span>{fmtDate(t.exitAt)}</span><small className="num">{t.exitPrice != null ? fmtUsd(t.exitPrice) : ""} &middot; {exitShort(t.exitReason)}</small></> : open ? <><span className="muted">Holding</span><small>Sell by {t.exitBy ? fmtDate(t.exitBy) : "n/a"}</small></> : <span className="muted">n/a</span>}</td>
-                    <td data-label="Result" className="r">{closed && t.pnl != null ? <><span className={`num tone-${tn}`}>{fmtSignedUsd(t.pnl)}</span><small className={`num tone-${tn}`}>{t.returnPct != null ? fmtSignedPct(t.returnPct) : ""}</small></> : <span className="muted">{open ? "In progress" : "n/a"}</span>}</td>
-                    <td data-label="Source"><span>{t.sourceName ?? "n/a"}</span><small className="num">Score {t.score != null ? t.score.toFixed(2) : "n/a"}</small></td>
+                    <td data-label="Status"><div className="cell"><span className={`badge ${closed ? (tn === "gain" ? "badge--gain" : tn === "loss" ? "badge--loss" : "badge--mute") : open ? "badge--brass" : "badge--mute"}`}>{STATUS_LABEL[t.status] ?? t.status}</span></div></td>
+                    <td data-label="Bought"><div className="cell">{t.entryAt ? <><span>{fmtDate(t.entryAt)}</span><small className="num">{t.qty} &times; {t.entryPrice != null ? fmtUsd(t.entryPrice) : "n/a"}</small></> : <span className="muted">Not bought</span>}</div></td>
+                    <td data-label="Sold"><div className="cell">{closed && t.exitAt ? <><span>{fmtDate(t.exitAt)}</span><small className="num">{t.exitPrice != null ? fmtUsd(t.exitPrice) : ""} &middot; {exitShort(t.exitReason)}</small></> : open ? <><span className="muted">Holding</span><small>Sell by {t.exitBy ? fmtDate(t.exitBy) : "n/a"}</small></> : <span className="muted">n/a</span>}</div></td>
+                    <td data-label="Result" className="r"><div className="cell">{closed && t.pnl != null ? <><span className={`num tone-${tn}`}>{fmtSignedUsd(t.pnl)}</span><small className={`num tone-${tn}`}>{t.returnPct != null ? fmtSignedPct(t.returnPct) : ""}</small></> : <span className="muted">{open ? "In progress" : "n/a"}</span>}</div></td>
+                    <td data-label="Source"><div className="cell"><span>{t.sourceName ?? "n/a"}</span><small className="num">Score {t.score != null ? t.score.toFixed(2) : "n/a"}</small></div></td>
                   </>}
                   detail={<TradeDetail r={r} />}
                 />
@@ -121,20 +120,16 @@ function Toggle({ isOpen, panelId, onClick, children }: { isOpen: boolean; panel
   );
 }
 
-function RowShell({ k, isOpen, panelId, onToggle, cells, detail }: { k: string; isOpen: boolean; panelId: string; onToggle: () => void; cells: React.ReactNode; detail: React.ReactNode }) {
-  void k; void onToggle;
+function RowShell({ isOpen, panelId, cells, detail }: { k: string; isOpen: boolean; panelId: string; onToggle: () => void; cells: React.ReactNode; detail: React.ReactNode }) {
+  // The details are always in the page (so they can be read, searched and indexed); the row only collapses them visually.
   return (
     <>
       <tr className={`trow ${isOpen ? "is-open" : ""}`}>{cells}</tr>
       <tr className="tdetail">
         <td colSpan={6}>
-          <AnimatePresence initial={false}>
-            {isOpen && (
-              <motion.div id={panelId} role="region" aria-label="Trade details" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }} style={{ overflow: "hidden" }}>
-                <div className="detail">{detail}</div>
-              </motion.div>
-            )}
-          </AnimatePresence>
+          <div id={panelId} role="region" aria-label="Trade details" className={`dwrap ${isOpen ? "is-open" : ""}`}>
+            <div className="detail"><div className="detail__in">{detail}</div></div>
+          </div>
         </td>
       </tr>
     </>

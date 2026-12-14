@@ -44,7 +44,7 @@ export default async function AnandPage() {
   const best = v.bestTrade, worst = v.worstTrade;
   return (
     <div className="wrap page page--calm">
-      <Reveal><AnandHero initial={v.live} headline={v.headline} /></Reveal>
+      <Reveal><AnandHero initial={v.live} headline={v.headline} completed={v.pace.completed} open={v.pace.open} /></Reveal>
 
       <Reveal delay={0.1} className="card chart-card chart-card--calm">
         <header className="card__head"><h2 className="h3">How the portfolio has moved</h2></header>

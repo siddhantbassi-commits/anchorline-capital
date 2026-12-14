@@ -44,7 +44,7 @@ export function EquityCurve({ points, baseline, baselineLabel = "Start", height 
 
   const n = points.length;
   const compact = w > 0 && w < 520;
-  const m = { l: compact ? 52 : 64, r: compact ? 10 : 16, t: 16, b: 28 };
+  const m = { l: compact ? 60 : 68, r: compact ? 10 : 16, t: 16, b: 28 };
   const iw = Math.max(10, w - m.l - m.r);
   const ih = height - m.t - m.b;
 

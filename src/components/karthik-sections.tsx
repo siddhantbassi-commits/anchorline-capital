@@ -1,6 +1,8 @@
 import type { ConditionsView, CostDay, EmailView, HealthView, PlanView } from "@/lib/views";
 import { fmtDate, fmtDateTime, fmtDayLong, fmtInr, fmtInt, fmtUsd } from "./format";
 
+const cap = (v: string): string => v.charAt(0).toUpperCase() + v.slice(1);
+
 const ago = (iso: string | null, now: Date): string => {
   if (!iso) return "never";
   const s = Math.max(0, Math.round((now.getTime() - new Date(iso).getTime()) / 1000));
@@ -11,10 +13,12 @@ const ago = (iso: string | null, now: Date): string => {
 };
 
 export function HealthPanel({ h, now }: { h: HealthView; now: Date }) {
+  const started = h.lastTickAt != null;
   const ok = h.alerts.length === 0 && (h.sourcesTotal === 0 || h.sourcesOk > 0);
+  const [cls, label] = !started && h.alerts.length === 0 ? ["badge--mute", "Waiting for the first run"] : ok ? ["badge--gain", "All good"] : ["badge--loss", "Needs attention"];
   return (
     <div className="card health">
-      <header className="card__head"><h3>System health</h3><span className={`badge ${ok ? "badge--gain" : "badge--loss"}`}>{ok ? "All good" : "Needs attention"}</span></header>
+      <header className="card__head"><h3>System health</h3><span className={`badge ${cls}`}>{label}</span></header>
       <dl className="facts facts--tight">
         <div><dt>Scheduler last ran</dt><dd>{h.lastTickAt ? ago(h.lastTickAt, now) : "Not yet"}</dd></div>
         <div><dt>News last read</dt><dd>{ago(h.lastIngestAt, now)}</dd></div>
@@ -72,7 +76,7 @@ export function PlansSection({ plans, today }: { plans: PlanView[]; today: strin
       <article className="card plan__card">
         <header className="card__head">
           <h3>{latestIsToday ? "Today" : "Latest plan"}: {fmtDayLong(latest.tradeDate)}</h3>
-          <span className={`badge ${latest.quiet ? "badge--brass" : "badge--gain"}`}>{latest.quiet ? "Quiet day" : latest.status}</span>
+          <span className={`badge ${latest.quiet ? "badge--brass" : "badge--gain"}`}>{latest.quiet ? "Quiet day" : cap(latest.status)}</span>
         </header>
         {latest.summary && <p className="plan__summary">{latest.summary}</p>}
         <PlanBody p={latest} isToday={latestIsToday} />
@@ -101,10 +105,10 @@ export function EmailsSection({ emails }: { emails: EmailView[] }) {
         <li key={e.id} className="email card">
           <div className="email__top">
             <span className={`badge ${e.direction === "in" ? "badge--brass" : "badge--mute"}`}>{e.direction === "in" ? "Received" : "Sent"}</span>
-            <span className="badge badge--mute">{e.kind.replace(/_/g, " ")}</span>
+            <span className="badge badge--mute">{cap(e.kind.replace(/_/g, " "))}</span>
             {e.direction === "in" && e.authorized != null && <span className={`badge ${e.authorized ? "badge--gain" : "badge--loss"}`}>{e.authorized ? "Authorised sender" : "Not authorised: ignored"}</span>}
-            {e.intent && <span className="badge badge--mute">{e.intent.replace(/_/g, " ")}</span>}
-            <span className="badge badge--mute">{e.status}</span>
+            {e.intent && <span className="badge badge--mute">{cap(e.intent.replace(/_/g, " "))}</span>}
+            <span className="badge badge--mute">{cap(e.status)}</span>
             <time className="email__time muted">{fmtDateTime(e.ts)}</time>
           </div>
           <p className="email__subject">{e.subject ?? "(no subject)"}</p>

@@ -36,7 +36,7 @@ function Stat({ label, children, sub, tone: t = "flat" }: { label: string; child
 /** Landing page hero numbers. */
 export function PortfolioHeadline({ initial, curveValues }: { initial: LiveState | null; curveValues: number[] }) {
   const l = useLiveOr(initial);
-  if (!l) return <p className="muted">Live figures are not available right now. The dashboards below keep working from the stored record.</p>;
+  if (!l) return <p className="muted">Live figures are not available right now. Please check back in a moment.</p>;
   const t = tone(l.totalPnl, 0.5);
   return (
     <div className="headline">
@@ -74,12 +74,18 @@ export function KarthikKpis({ initial, costLabel, costValue }: { initial: LiveSt
 }
 
 /** Mr Anand's single hero number. */
-export function AnandHero({ initial, headline }: { initial: LiveState; headline: string }) {
-  const l = useLiveOr(initial) as LiveState;
+export function AnandHero({ initial, headline, completed, open }: { initial: LiveState; headline: string; completed: number; open: number }) {
+  const { live } = useLive();
+  const l = (live ?? initial) as LiveState;
   const t = tone(l.totalPnl, 0.5);
+  // Same sentence as the server's headline, rebuilt from the latest reading so the words and the big number never disagree.
+  const up = l.totalPnl >= 0;
+  const sentence = live
+    ? `The pilot portfolio is ${up ? "up" : "down"} ${Math.abs(l.totalPnlPct).toFixed(2)}% since the start ($${Math.abs(l.totalPnl).toLocaleString("en-US", { maximumFractionDigits: 0 })} ${up ? "ahead" : "behind"}), with ${completed} trades completed and ${open} open.`
+    : headline;
   return (
     <div className="anand-hero">
-      <h1 className="anand-hero__sentence">{headline}</h1>
+      <h1 className="anand-hero__sentence">{sentence}</h1>
       <div className="anand-hero__figure">
         <span className="eyebrow">Total return since the start</span>
         <p className={`anand-hero__num tone-${t}`}><CountUp value={l.totalPnlPct} kind="signedPct" duration={1.6} flash /></p>
