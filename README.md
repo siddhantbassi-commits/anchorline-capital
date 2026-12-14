@@ -2,7 +2,7 @@
 
 An autonomous system that reads public company news, trades a **$100,000 Alpaca paper account** within the committee's rules, explains every trade by email, learns which news sources to trust, and shows everything on three dashboards. Paper money only. A learning exercise, not investment advice.
 
-- Live system: https://anchorline-capital.vercel.app
+- Live system: https://anchorline-capital-theta.vercel.app
 - Dashboards: `/karthik` (everything), `/family` (a family's share), `/anand` (owner summary). No login.
 - Health: `/api/health`
 
