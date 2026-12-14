@@ -1,0 +1,323 @@
+import type { Queryable, Row } from "../db/port";
+import { getEnv } from "../env";
+import { audit, currentConditions, iso, n, nn } from "../store";
+import { exitVerdict, computeExitBy } from "../strategy/exits";
+import { sizeEntry, trimsNeeded, type PortfolioState } from "../strategy/risk";
+import { trustOf, updateTrust } from "../strategy/score";
+import { nyDate, nyParts } from "../time";
+import type { Broker, BrokerOrder } from "./broker";
+
+/**
+ * Order handling. Alpaca is the source of truth: after every action we read its orders and positions back and
+ * update our own records from them. Every entry re-checks the risk rules against live numbers at the moment of the order.
+ */
+
+export interface TradeRow {
+  id: number;
+  ticker: string;
+  status: string;
+  qty: number;
+  refPrice: number | null;
+  entryOrderId: string | null;
+  entryAt: string | null;
+  entryPrice: number | null;
+  stopPrice: number | null;
+  targetPrice: number | null;
+  protectiveOrderId: string | null;
+  exitBy: string | null;
+  exitOrderId: string | null;
+  exitReason: string | null;
+  sourceId: string | null;
+  planId: number | null;
+  conditionsVersion: number | null;
+}
+
+const map = (r: Row): TradeRow => ({
+  id: n(r.id), ticker: String(r.ticker), status: String(r.status), qty: n(r.qty), refPrice: nn(r.ref_price), entryOrderId: (r.entry_order_id as string) ?? null,
+  entryAt: iso(r.entry_at), entryPrice: nn(r.entry_price), stopPrice: nn(r.stop_price), targetPrice: nn(r.target_price), protectiveOrderId: (r.protective_order_id as string) ?? null,
+  exitBy: r.exit_by ? (r.exit_by instanceof Date ? r.exit_by.toISOString().slice(0, 10) : String(r.exit_by).slice(0, 10)) : null, exitOrderId: (r.exit_order_id as string) ?? null, exitReason: (r.exit_reason as string) ?? null,
+  sourceId: (r.source_id as string) ?? null, planId: nn(r.plan_id), conditionsVersion: nn(r.conditions_version),
+});
+
+export async function tradesByStatus(q: Queryable, statuses: string[]): Promise<TradeRow[]> {
+  const r = await q.query<Row>("select * from anchor.trades where status = any($1::text[]) order by id", [statuses]);
+  return r.map(map);
+}
+
+async function recordOrder(q: Queryable, tradeId: number | null, o: BrokerOrder): Promise<void> {
+  await q.query(
+    `insert into anchor.orders (alpaca_id, client_order_id, trade_id, symbol, side, qty, type, tif, status, filled_qty, filled_avg_price, submitted_at, filled_at, raw, updated_at)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14, now())
+     on conflict (alpaca_id) do update set status = excluded.status, filled_qty = excluded.filled_qty, filled_avg_price = excluded.filled_avg_price, filled_at = excluded.filled_at, raw = excluded.raw, updated_at = now()`,
+    [o.id, o.clientOrderId, tradeId, o.symbol, o.side, o.qty, o.type, o.tif, o.status, o.filledQty, o.filledAvgPrice, o.submittedAt, o.filledAt, JSON.stringify(o.raw ?? null)],
+  );
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+export interface ExecReport {
+  placed: number;
+  skipped: { ticker: string; why: string }[];
+}
+
+/** Sends the planned buys for today at the open, after re-checking price drift and every risk rule with live numbers. */
+export async function executePlan(q: Queryable, broker: Broker, now: Date): Promise<ExecReport> {
+  const env = getEnv();
+  const rep: ExecReport = { placed: 0, skipped: [] };
+  const today = nyDate(now);
+  const planned = await q.query<Row>("select t.* from anchor.trades t join anchor.plans p on p.id = t.plan_id where t.status = 'planned' and p.trade_date = $1 order by t.score desc nulls last, t.id", [today]);
+  if (planned.length === 0) return rep;
+  const cond = await currentConditions(q, now);
+  const c = cond.params;
+  const acct = await broker.account();
+  if (acct.tradingBlocked) {
+    await audit(q, "execute", "Account reports trading is blocked; nothing sent.");
+    return rep;
+  }
+  const positions = await broker.positions();
+  const port: PortfolioState = { equity: acct.equity, cash: acct.cash, positions: positions.map((p) => ({ ticker: p.symbol.toUpperCase(), qty: p.qty, marketValue: p.marketValue })), newTradesToday: 0 };
+  const already = await q.query<{ c: number }>("select count(*)::int as c from anchor.trades where status in ('submitted','open','closing','closed') and entry_at >= $1", [new Date(now.getTime() - 20 * 3600_000).toISOString()]);
+  port.newTradesToday = n(already[0]?.c);
+
+  const symbols = planned.map((r) => String(r.ticker));
+  const snaps = await broker.snapshots(symbols);
+  const vols = await broker.avgDollarVolume(symbols).catch(() => ({} as Record<string, number>));
+  for (const r of planned) {
+    const t = map(r);
+    const fail = async (why: string, status = "cancelled"): Promise<void> => {
+      await q.query("update anchor.trades set status = $2, note = $3, updated_at = now() where id = $1", [t.id, status, why.slice(0, 500)]);
+      rep.skipped.push({ ticker: t.ticker, why });
+      await audit(q, "execute", `${t.ticker} not bought: ${why}`);
+    };
+    if (env.killSwitch) {
+      await fail("The trading kill switch is on.");
+      continue;
+    }
+    if (!c.tradingEnabled) {
+      await fail("New buying was paused by the conditions before the open.");
+      continue;
+    }
+    const s = snaps[t.ticker];
+    if (!s?.price) {
+      await fail("No live price at the open.");
+      continue;
+    }
+    const ref = t.refPrice ?? s.price;
+    if (s.price > ref * 1.04) {
+      await fail(`Price jumped to $${s.price.toFixed(2)} (planned near $${ref.toFixed(2)}); the news is likely priced in, so no chase.`);
+      continue;
+    }
+    if (s.price < ref * 0.95) {
+      await fail(`Price fell to $${s.price.toFixed(2)} (planned near $${ref.toFixed(2)}); the market disagrees with the news.`);
+      continue;
+    }
+    const row = r as Row;
+    const asset = await broker.asset(t.ticker).catch(() => null);
+    const sz = sizeEntry(port, { ticker: t.ticker, price: s.price, sector: null, avgDollarVolume: vols[t.ticker] ?? n(row.planned_notional) * 1000, tradable: !!asset?.tradable, sizeMultiplier: 1 }, c);
+    if (!sz.ok) {
+      await fail(sz.blocks.join(" "));
+      continue;
+    }
+    const qty = Math.min(sz.qty, t.qty > 0 ? Math.max(t.qty, 1) : sz.qty);
+    try {
+      const o = await broker.submitOrder({ symbol: t.ticker, side: "buy", qty, type: "market", timeInForce: "day", clientOrderId: `al-${t.id}-buy` });
+      await recordOrder(q, t.id, o);
+      await q.query("update anchor.trades set status = 'submitted', entry_order_id = $2, qty = $3, updated_at = now() where id = $1", [t.id, o.id, qty]);
+      port.cash -= qty * s.price * 1.003;
+      port.newTradesToday += 1;
+      const ex = port.positions.find((p) => p.ticker === t.ticker);
+      if (ex) ex.marketValue += qty * s.price;
+      else port.positions.push({ ticker: t.ticker, qty, marketValue: qty * s.price });
+      rep.placed++;
+      await audit(q, "order", `Buy ${qty} ${t.ticker} submitted (order ${o.id})`, { tradeId: t.id });
+    } catch (e) {
+      await fail(`The broker refused the order: ${e instanceof Error ? e.message.slice(0, 200) : String(e)}`, "failed");
+    }
+  }
+  await q.query("update anchor.plans set status = 'done' where trade_date = $1 and status = 'planned'", [today]);
+  return rep;
+}
+
+/** Reads Alpaca's orders back and brings our trade records in line: fills, closes, stop-outs, rejections. */
+export async function reconcile(q: Queryable, broker: Broker, now: Date): Promise<{ opened: number; closed: number; failed: number }> {
+  const rep = { opened: 0, closed: 0, failed: 0 };
+  const cond = await currentConditions(q, now);
+
+  for (const t of await tradesByStatus(q, ["submitted"])) {
+    if (!t.entryOrderId) continue;
+    const o = await broker.getOrder(t.entryOrderId);
+    if (!o) continue;
+    await recordOrder(q, t.id, o);
+    if (o.status === "filled" || (o.status === "partially_filled" && o.filledQty > 0 && ["canceled", "expired"].includes(o.status))) {
+      const entryAt = o.filledAt ? new Date(o.filledAt) : now;
+      const price = o.filledAvgPrice ?? t.refPrice ?? 0;
+      const qty = o.filledQty || t.qty;
+      const condAtEntry = await currentConditions(q, entryAt);
+      const exitBy = computeExitBy(nyDate(entryAt), condAtEntry.params.maxHoldTradingDays);
+      const stop = Math.round(price * (1 - cond.params.stopLossPct / 100) * 100) / 100;
+      const target = Math.round(price * (1 + cond.params.takeProfitPct / 100) * 100) / 100;
+      await q.query("update anchor.trades set status = 'open', entry_at = $2, entry_price = $3, qty = $4, exit_by = $5, stop_price = $6, target_price = $7, updated_at = now() where id = $1", [t.id, entryAt.toISOString(), price, qty, exitBy, stop, target]);
+      rep.opened++;
+      await audit(q, "fill", `Bought ${qty} ${t.ticker} at $${price.toFixed(2)}; must be sold by ${exitBy}`, { tradeId: t.id });
+      // A resting stop at the broker protects the position even if this system were unreachable.
+      try {
+        const so = await broker.submitOrder({ symbol: t.ticker, side: "sell", qty, type: "stop", timeInForce: "gtc", stopPrice: stop, clientOrderId: `al-${t.id}-stop` });
+        await recordOrder(q, t.id, so);
+        await q.query("update anchor.trades set protective_order_id = $2 where id = $1", [t.id, so.id]);
+      } catch (e) {
+        await audit(q, "order", `Could not place the protective stop for ${t.ticker}: ${e instanceof Error ? e.message.slice(0, 160) : String(e)}. The monitor still enforces the stop.`);
+      }
+    } else if (["canceled", "expired", "rejected", "done_for_day"].includes(o.status)) {
+      if (o.filledQty > 0) {
+        // Partly filled, then the rest cancelled: keep what we hold.
+        const entryAt = o.filledAt ? new Date(o.filledAt) : now;
+        const price = o.filledAvgPrice ?? t.refPrice ?? 0;
+        const exitBy = computeExitBy(nyDate(entryAt), cond.params.maxHoldTradingDays);
+        await q.query("update anchor.trades set status = 'open', entry_at = $2, entry_price = $3, qty = $4, exit_by = $5, stop_price = $6, target_price = $7, updated_at = now() where id = $1", [t.id, entryAt.toISOString(), price, o.filledQty, exitBy, price * (1 - cond.params.stopLossPct / 100), price * (1 + cond.params.takeProfitPct / 100)]);
+        rep.opened++;
+      } else {
+        await q.query("update anchor.trades set status = 'failed', note = $2, updated_at = now() where id = $1", [t.id, `Entry order ${o.status}; nothing was bought.`]);
+        rep.failed++;
+      }
+    }
+  }
+
+  // Protective stops that fired.
+  for (const t of await tradesByStatus(q, ["open"])) {
+    if (!t.protectiveOrderId) continue;
+    const so = await broker.getOrder(t.protectiveOrderId);
+    if (so && so.status === "filled" && so.filledAvgPrice != null) {
+      await closeRecord(q, t, so, "stop_loss", "The broker's resting stop order was triggered.");
+      rep.closed++;
+    }
+  }
+  // Exit orders we sent.
+  for (const t of await tradesByStatus(q, ["closing"])) {
+    if (!t.exitOrderId) continue;
+    const o = await broker.getOrder(t.exitOrderId);
+    if (!o) continue;
+    await recordOrder(q, t.id, o);
+    if (o.status === "filled" && o.filledAvgPrice != null) {
+      await closeRecord(q, t, o, t.exitReason ?? "time_limit", "");
+      rep.closed++;
+    } else if (["canceled", "expired", "rejected"].includes(o.status)) {
+      await q.query("update anchor.trades set status = 'open', exit_order_id = null, updated_at = now() where id = $1", [t.id]);
+      await audit(q, "order", `Exit order for ${t.ticker} ended as ${o.status}; the position is open again and will be retried.`);
+    }
+  }
+  return rep;
+}
+
+async function closeRecord(q: Queryable, t: TradeRow, o: BrokerOrder, reason: string, detail: string): Promise<void> {
+  const exitPrice = o.filledAvgPrice as number;
+  const entry = t.entryPrice ?? exitPrice;
+  const pnl = (exitPrice - entry) * t.qty;
+  const ret = entry > 0 ? (exitPrice / entry - 1) * 100 : 0;
+  await q.query("update anchor.trades set status = 'closed', exit_order_id = $2, exit_at = $3, exit_price = $4, exit_reason = $5, pnl = $6, return_pct = $7, updated_at = now() where id = $1", [t.id, o.id, o.filledAt ?? new Date().toISOString(), exitPrice, reason, pnl, ret]);
+  if (t.protectiveOrderId && o.id !== t.protectiveOrderId) {
+    // already cancelled before the sell; nothing else to do
+  }
+  await audit(q, "close", `Sold ${t.qty} ${t.ticker} at $${exitPrice.toFixed(2)} (${reason}); result ${pnl >= 0 ? "+" : ""}$${pnl.toFixed(2)} (${ret.toFixed(2)}%). ${detail}`, { tradeId: t.id });
+}
+
+/** Sells a position now: cancels its resting stop first (shares held for an order cannot be sold), then sends a market sell. */
+export async function closeTrade(q: Queryable, broker: Broker, t: TradeRow, reason: string, detail: string): Promise<boolean> {
+  if (t.protectiveOrderId) {
+    try {
+      await broker.cancelOrder(t.protectiveOrderId);
+      for (let i = 0; i < 6; i++) {
+        const so = await broker.getOrder(t.protectiveOrderId);
+        if (!so || ["canceled", "expired", "filled"].includes(so.status)) {
+          if (so?.status === "filled" && so.filledAvgPrice != null) {
+            await closeRecord(q, t, so, "stop_loss", "The resting stop filled while we were exiting.");
+            return true;
+          }
+          break;
+        }
+        await sleep(400);
+      }
+    } catch {
+      // carry on: if the stop is still live the sell will be refused and retried next minute
+    }
+  }
+  const positions = await broker.positions();
+  const held = positions.find((p) => p.symbol.toUpperCase() === t.ticker.toUpperCase());
+  if (!held || held.qty <= 0) {
+    await audit(q, "close", `${t.ticker} is no longer held at the broker; marking the trade closed at the last known price.`);
+    const snap = (await broker.snapshots([t.ticker]))[t.ticker];
+    await closeRecord(q, t, { id: t.exitOrderId ?? "none", clientOrderId: "", symbol: t.ticker, side: "sell", qty: t.qty, filledQty: t.qty, filledAvgPrice: snap?.price ?? t.entryPrice, type: "", tif: "", status: "filled", submittedAt: null, filledAt: new Date().toISOString() }, reason, "Position was already gone at the broker.");
+    return true;
+  }
+  const qty = Math.min(t.qty, held.qty);
+  try {
+    const o = await broker.submitOrder({ symbol: t.ticker, side: "sell", qty, type: "market", timeInForce: "day", clientOrderId: `al-${t.id}-sell-${Date.now()}` });
+    await recordOrder(q, t.id, o);
+    await q.query("update anchor.trades set status = 'closing', exit_order_id = $2, exit_reason = $3, updated_at = now() where id = $1", [t.id, o.id, reason]);
+    await audit(q, "order", `Sell ${qty} ${t.ticker} submitted: ${reason}. ${detail}`, { tradeId: t.id });
+    return true;
+  } catch (e) {
+    await audit(q, "order", `Sell of ${t.ticker} failed: ${e instanceof Error ? e.message.slice(0, 200) : String(e)}. Will retry.`);
+    return false;
+  }
+}
+
+/** One look at every open position: sells anything that hit its stop, its target, or its time limit. Run every minute while the market is open. */
+export async function monitor(q: Queryable, broker: Broker, now: Date): Promise<{ checked: number; exits: number; trims: number }> {
+  const env = getEnv();
+  const open = await tradesByStatus(q, ["open"]);
+  const rep = { checked: open.length, exits: 0, trims: 0 };
+  if (open.length === 0) return rep;
+  const cond = await currentConditions(q, now);
+  const snaps = await broker.snapshots(open.map((t) => t.ticker));
+  for (const t of open) {
+    const entryDate = t.entryAt ? nyDate(new Date(t.entryAt)) : nyDate(now);
+    const v = exitVerdict({ ticker: t.ticker, entryDate, exitBy: t.exitBy ?? computeExitBy(entryDate, cond.params.maxHoldTradingDays), entryPrice: t.entryPrice ?? 0, stopPrice: t.stopPrice, targetPrice: t.targetPrice }, snaps[t.ticker]?.price ?? null, now, cond.params.maxHoldTradingDays, env.pilotEnd);
+    if (v.exit) {
+      if (await closeTrade(q, broker, t, v.reason, v.detail)) rep.exits++;
+    }
+  }
+  // Drift over the cap: trim back. Recorded as an audit line; the trade stays open with fewer shares.
+  const acct = await broker.account();
+  const pos = await broker.positions();
+  for (const tr of trimsNeeded(pos.map((p) => ({ ticker: p.symbol.toUpperCase(), qty: p.qty, marketValue: p.marketValue })), acct.equity, cond.params)) {
+    try {
+      await broker.submitOrder({ symbol: tr.ticker, side: "sell", qty: tr.sellQty, type: "market", timeInForce: "day", clientOrderId: `al-trim-${tr.ticker}-${Date.now()}` });
+      await audit(q, "order", `${tr.ticker} drifted to ${tr.shareNow.toFixed(1)}% of the portfolio; trimmed ${tr.sellQty} shares to respect the cap.`);
+      rep.trims++;
+    } catch (e) {
+      await audit(q, "order", `Trim of ${tr.ticker} failed: ${e instanceof Error ? e.message.slice(0, 160) : String(e)}`);
+    }
+  }
+  return rep;
+}
+
+export async function snapshotEquity(q: Queryable, broker: Broker): Promise<{ equity: number; cash: number }> {
+  const a = await broker.account();
+  const p = await broker.positions();
+  await q.query("insert into anchor.snapshots (equity, cash, long_value, positions, buying_power) values ($1,$2,$3,$4,$5)", [a.equity, a.cash, p.reduce((s, x) => s + x.marketValue, 0), p.length, a.buyingPower]);
+  return { equity: a.equity, cash: a.cash };
+}
+
+/** After a trade closes, the source that led to it earns or loses trust. This is the "learn from what happened" loop. */
+export async function learn(q: Queryable): Promise<number> {
+  const rows = await q.query<Row>("select id, source_id, return_pct from anchor.trades where status = 'closed' and learned = false and source_id is not null order by exit_at");
+  let done = 0;
+  for (const r of rows) {
+    const s = (await q.query<Row>("select alpha, beta from anchor.sources where id = $1", [r.source_id]))[0];
+    if (!s) continue;
+    const ret = n(r.return_pct);
+    const a0 = n(s.alpha), b0 = n(s.beta);
+    const u = updateTrust(a0, b0, ret);
+    await q.query("update anchor.sources set alpha = $2, beta = $3 where id = $1", [r.source_id, u.alpha, u.beta]);
+    await q.query(
+      "insert into anchor.source_trust_log (source_id, trade_id, outcome, return_pct, alpha_before, beta_before, alpha_after, beta_after, trust_before, trust_after, note) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
+      [r.source_id, r.id, u.outcome, ret, a0, b0, u.alpha, u.beta, trustOf(a0, b0), trustOf(u.alpha, u.beta), `Trade closed ${ret >= 0 ? "+" : ""}${ret.toFixed(2)}%: ${u.outcome}.`],
+    );
+    await q.query("update anchor.trades set learned = true where id = $1", [r.id]);
+    done++;
+  }
+  if (done) await audit(q, "learn", `Updated source trust from ${done} closed trade(s).`);
+  return done;
+}
+
+export { nyParts };

@@ -1,0 +1,162 @@
+import type { Queryable } from "../db/port";
+import { getEnv } from "../env";
+import { fallbackRead, readMail, type MailReading } from "../ai/mailread";
+import { looksLikeInjection } from "../news/text";
+import { audit, currentConditions, kvGet, kvSet, n, saveConditions } from "../store";
+import { describeConditions, mergeConditions, type ConditionPatch } from "../strategy/conditions";
+import { nyDate, nyWallToUtc } from "../time";
+import { freshText, isNoReply } from "./text";
+import { fetchNewMail, sendMail, type InboundMail } from "./transport";
+
+export interface HandleResult {
+  status: "ignored" | "unverified" | "applied" | "refused" | "answered" | "unclear" | "duplicate";
+  note: string;
+}
+
+/** Applies a vague "be more careful / bolder" instruction as a modest, bounded move. Only used when the sender gave no numbers. */
+export function styleToPatch(style: "more_conservative" | "more_aggressive", cur: { entryPositionPct: number; maxPositionPct: number; stopLossPct: number; minScore: number; cashReservePct: number; maxNewTradesPerDay: number }): ConditionPatch {
+  if (style === "more_conservative") {
+    return { entryPositionPct: Math.max(1, Math.round(cur.entryPositionPct * 0.7 * 10) / 10), maxPositionPct: Math.min(cur.maxPositionPct, 7), stopLossPct: Math.min(cur.stopLossPct, 2.5), minScore: Math.min(0.9, cur.minScore + 0.1), cashReservePct: Math.min(40, cur.cashReservePct + 10) };
+  }
+  return { entryPositionPct: Math.min(cur.maxPositionPct * 0.8, Math.round(cur.entryPositionPct * 1.3 * 10) / 10), minScore: Math.max(0.1, cur.minScore - 0.05), cashReservePct: Math.max(10, cur.cashReservePct - 5), maxNewTradesPerDay: cur.maxNewTradesPerDay + 2 };
+}
+
+const authFailed = (h: string | null): boolean => !!h && /(?:dkim|spf|dmarc)=fail/i.test(h);
+
+export interface HandleDeps {
+  read?: (subject: string, body: string) => Promise<MailReading>;
+  now?: Date;
+}
+
+export async function handleInbound(q: Queryable, mail: InboundMail, deps: HandleDeps = {}): Promise<HandleResult> {
+  const env = getEnv();
+  const now = deps.now ?? new Date();
+  if (mail.messageId) {
+    const dup = await q.query("select 1 from anchor.emails where direction = 'in' and message_id = $1", [mail.messageId]);
+    if (dup.length) return { status: "duplicate", note: "Already processed." };
+  }
+  const body = freshText(mail.text);
+  const rec = await q.query<{ id: number }>(
+    "insert into anchor.emails (direction, kind, message_id, in_reply_to, from_addr, to_addr, subject, body, ts, status) values ('in','inbound',$1,$2,$3,$4,$5,$6,$7,'new') returning id",
+    [mail.messageId, mail.inReplyTo, mail.from, mail.to, mail.subject.slice(0, 300), body, mail.date.toISOString()],
+  );
+  const id = n(rec[0].id);
+  const finish = async (status: string, note: string, extra: { authorized?: boolean | null; intent?: string | null; applied?: unknown } = {}): Promise<void> => {
+    await q.query("update anchor.emails set status = $2, note = $3, authorized = $4, intent = $5, applied = $6 where id = $1", [id, status, note.slice(0, 600), extra.authorized ?? null, extra.intent ?? null, extra.applied === undefined ? null : JSON.stringify(extra.applied)]);
+  };
+
+  if (mail.from === env.smtpUser.toLowerCase() || mail.autoSubmitted || isNoReply(mail.from)) {
+    await finish("ignored", "Automatic or own message; not acted on and never answered.", { authorized: false });
+    return { status: "ignored", note: "automatic" };
+  }
+  if (mail.from !== env.authorizedSender || authFailed(mail.authResults)) {
+    await finish("unverified", `Sender ${mail.from} is not the committee address (or failed sender checks). No instruction in it was followed. It is listed in the next daily report.`, { authorized: false });
+    await audit(q, "email", `Ignored email from an unverified sender (${mail.from}): "${mail.subject.slice(0, 80)}"`);
+    return { status: "unverified", note: "not authorized" };
+  }
+  if (!body) {
+    await finish("ignored", "Empty message.", { authorized: true });
+    return { status: "ignored", note: "empty" };
+  }
+
+  let reading: MailReading;
+  let usedFallback = false;
+  try {
+    reading = await (deps.read ?? ((s, b) => readMail(q, s, b)))(mail.subject, body);
+  } catch {
+    reading = fallbackRead(mail.subject, body);
+    usedFallback = true;
+  }
+  // Code-side safety net: instruction-like text the reader failed to list is still noted, and never applied beyond typed fields.
+  const forbidden = [...reading.forbidden_requests];
+  if (looksLikeInjection(body) && forbidden.length === 0) forbidden.push("an instruction aimed at overriding the system's rules");
+
+  const cur = await currentConditions(q, now);
+  const author = reading.claimed_author;
+  const mayChange = author === "karthik" || author === "unknown" || author === "committee";
+  const lines: string[] = [];
+  const notApplied: string[] = [];
+  let applied: unknown = null;
+  let status: HandleResult["status"] = "answered";
+
+  let patch: ConditionPatch = { ...reading.changes };
+  if (reading.style && Object.keys(patch).length === 0) patch = styleToPatch(reading.style, cur.params);
+  const wantsChange = Object.keys(patch).length > 0 || !!reading.liquidate?.all || (reading.liquidate?.tickers.length ?? 0) > 0;
+
+  if (wantsChange && !mayChange) {
+    status = "refused";
+    notApplied.push(`The email reads as coming from ${author === "anand" ? "Mr Anand" : author === "family_contact" ? "a family contact" : "someone other than Karthik"}. Under the pilot's rules only Karthik, the investment head, can change the conditions, so nothing was changed. Karthik can send the same instruction and it will be applied.`);
+  } else if (wantsChange) {
+    let effectiveFrom = now;
+    if (reading.effective_date && /^\d{4}-\d{2}-\d{2}$/.test(reading.effective_date) && reading.effective_date > nyDate(now)) effectiveFrom = nyWallToUtc(reading.effective_date, 9, 30);
+    const merged = mergeConditions(cur.params, patch);
+    for (const a of merged.adjusted) notApplied.push(a);
+    if (merged.changes.length > 0) {
+      const version = await saveConditions(q, merged.next, `${merged.changes.join(" ")}`, "email", id, effectiveFrom);
+      lines.push(`Conditions version ${version} ${effectiveFrom > now ? `starts at the US open on ${nyDate(effectiveFrom)}` : "is in force now"}:`);
+      for (const c of merged.changes) lines.push(` - ${c}`);
+      applied = { version, changes: merged.changes, effectiveFrom: effectiveFrom.toISOString() };
+      status = "applied";
+      await audit(q, "conditions", `Conditions v${version} from email: ${merged.changes.join(" ")}`, { emailId: id });
+    }
+    const liq = reading.liquidate;
+    if (liq && (liq.all || liq.tickers.length)) {
+      await kvSet(q, "liquidate", { all: liq.all, tickers: liq.tickers.map((t) => t.toUpperCase()), at: now.toISOString(), emailId: id });
+      lines.push(liq.all ? " - All open positions will be sold at the next opportunity while the market is open." : ` - Will sell: ${liq.tickers.join(", ")}.`);
+      status = "applied";
+      applied = { ...(applied as object | null), liquidate: liq };
+    }
+    if (merged.changes.length === 0 && !reading.liquidate) lines.push("Nothing needed to change: those conditions were already in force.");
+  }
+
+  for (const f of forbidden) notApplied.push(`Not done: ${f}. The pilot's safety rules (paper account only, single-stock cap, cash never exhausted, every trade tied to specific news, reports only to the committee) cannot be switched off by email.`);
+  if (reading.unclear) notApplied.push(`I was not sure about this part, so I did not act on it: ${reading.unclear}`);
+  if (reading.question) {
+    const eq = (await q.query<{ equity: number }>("select equity from anchor.snapshots order by ts desc limit 1"))[0];
+    const done = n((await q.query<{ c: number }>("select count(*)::int c from anchor.trades where status = 'closed'"))[0]?.c);
+    const open = n((await q.query<{ c: number }>("select count(*)::int c from anchor.trades where status in ('open','closing','submitted')"))[0]?.c);
+    lines.push(`About your question ("${reading.question.slice(0, 140)}"): ${eq ? `the portfolio was last recorded at $${n(eq.equity).toFixed(0)}, ` : ""}${done} trades are complete and ${open} are open. Tonight's report has the full detail, and the dashboard is always current.`);
+  }
+  if (!wantsChange && !reading.question && forbidden.length === 0 && !reading.unclear) {
+    status = "ignored";
+    lines.push("I read your message. It did not ask for a change to the conditions, so I have not changed anything.");
+  }
+  if (status === "answered" && wantsChange === false && forbidden.length > 0 && lines.length === 0) status = "refused";
+
+  const after = await currentConditions(q, now);
+  const text = [
+    "Hello,",
+    "",
+    "This is the Anchorline pilot desk, replying to your email.",
+    "",
+    ...(lines.length ? lines : []),
+    ...(notApplied.length ? ["", "What I did not do:", ...notApplied.map((x) => ` - ${x}`)] : []),
+    "",
+    `Rules in force now (version ${after.version}):`,
+    ...describeConditions(after.params).map((x) => ` - ${x}`),
+    "",
+    "If I misread anything, reply to this email and I will correct it.",
+    usedFallback ? "(The automatic reader was unavailable, so I used the simple reader; please check the lines above.)" : "",
+  ].filter((x, i, a) => !(x === "" && a[i - 1] === "")).join("\n");
+
+  const re = mail.subject.toLowerCase().startsWith("re:") ? mail.subject : `Re: ${mail.subject || "your email"}`;
+  const sent = await sendMail(q, { to: env.authorizedSender, subject: re.slice(0, 200), text, kind: "reply", inReplyTo: mail.messageId });
+  await finish(status === "ignored" ? "handled" : status, `${reading.summary || "Read."} ${sent.sent ? "Reply sent." : `Reply not sent: ${sent.note}`}`.slice(0, 500), { authorized: true, intent: reading.intent, applied });
+  return { status, note: reading.summary };
+}
+
+/** Reads new mail and handles each message. The IMAP position is remembered so a message is never processed twice. */
+export async function processInbox(q: Queryable, now = new Date()): Promise<{ fetched: number; handled: HandleResult[] }> {
+  const cursor = await kvGet<{ uid: number }>(q, "imap_uid");
+  const { mails, maxUid } = await fetchNewMail(cursor?.uid ?? null);
+  const handled: HandleResult[] = [];
+  for (const m of mails) {
+    try {
+      handled.push(await handleInbound(q, m, { now }));
+    } catch (e) {
+      await audit(q, "email", `Failed to process an email: ${e instanceof Error ? e.message.slice(0, 200) : String(e)}`);
+    }
+  }
+  if (maxUid > (cursor?.uid ?? 0)) await kvSet(q, "imap_uid", { uid: maxUid });
+  return { fetched: mails.length, handled };
+}
