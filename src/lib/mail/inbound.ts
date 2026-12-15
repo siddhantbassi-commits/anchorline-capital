@@ -140,7 +140,9 @@ export async function handleInbound(q: Queryable, mail: InboundMail, deps: Handl
   ].filter((x, i, a) => !(x === "" && a[i - 1] === "")).join("\n");
 
   const re = mail.subject.toLowerCase().startsWith("re:") ? mail.subject : `Re: ${mail.subject || "your email"}`;
-  const sent = await sendMail(q, { to: env.authorizedSender, subject: re.slice(0, 200), text, kind: "reply", inReplyTo: mail.messageId });
+  // A runaway auto-responder on the other side must never turn into an endless exchange: at most 25 replies in 24 hours.
+  const recent = n((await q.query<{ c: number }>("select count(*)::int c from anchor.emails where direction = 'out' and kind = 'reply' and ts > now() - interval '24 hours'"))[0]?.c);
+  const sent = recent >= 25 ? { sent: false, messageId: null, note: "Reply limit reached (25 in 24 hours); not sent." } : await sendMail(q, { to: env.authorizedSender, subject: re.slice(0, 200), text, kind: "reply", inReplyTo: mail.messageId });
   await finish(status === "ignored" ? "handled" : status, `${reading.summary || "Read."} ${sent.sent ? "Reply sent." : `Reply not sent: ${sent.note}`}`.slice(0, 500), { authorized: true, intent: reading.intent, applied });
   return { status, note: reading.summary };
 }
