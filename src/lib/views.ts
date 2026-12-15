@@ -386,7 +386,7 @@ export async function getPace(q: Queryable, now = new Date()): Promise<PaceView>
   const today = nyDate(now);
   const left = today > PACE_DEADLINE ? 0 : Math.max(0, tradingDaysBetween(today, PACE_DEADLINE) + 1);
   const need = Math.max(0, TARGET_TRADES - c - o);
-  return { completed: c, open: o, target: TARGET_TRADES, deadline: PACE_DEADLINE, sessionsLeft: left, onTrack: need === 0 || (left > 0 && need / left <= 5), pilotStart: env.pilotStart, pilotEnd: env.pilotEnd };
+  return { completed: c, open: o, target: TARGET_TRADES, deadline: PACE_DEADLINE, sessionsLeft: left, onTrack: need === 0 || (left > 0 && need / left <= 3.5), pilotStart: env.pilotStart, pilotEnd: env.pilotEnd };
 }
 
 export async function getSources(q: Queryable): Promise<SourceView[]> {
