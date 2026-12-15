@@ -154,3 +154,17 @@ describe("temporary changes", () => {
     expect(later.maxPositionPct).toBe(10);
   });
 });
+
+describe("live checks page data", () => {
+  it("covers every rule once, with a verdict and evidence", async () => {
+    const { getCompliance } = await import("@/lib/compliance");
+    const v = await getCompliance(db, new Date("2026-12-15T16:00:00Z"));
+    const ids = v.rows.map((r) => r.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toEqual(expect.arrayContaining(["paper", "cap", "cash", "hold", "stops", "news", "reason", "count", "report", "recipients", "changes", "learning", "broker", "cost", "dashboards"]));
+    expect(v.counts.pass + v.counts.watch + v.counts.pending).toBe(v.rows.length);
+    for (const r of v.rows) expect(r.evidence.length).toBeGreaterThan(10);
+    expect(v.rows.find((r) => r.id === "paper")?.verdict).toBe("pass");
+    expect(v.rows.find((r) => r.id === "learning")?.verdict).toBe("pending");
+  });
+});

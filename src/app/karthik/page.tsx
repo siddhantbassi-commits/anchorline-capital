@@ -5,7 +5,7 @@ import { AllocationCard } from "@/components/allocation";
 import { DayStrip } from "@/components/day-strip";
 import { EquityCurve } from "@/components/lazy-charts";
 import { fmtInr } from "@/components/format";
-import { AuditSection, ConditionsSection, CostSection, EmailsSection, HealthPanel, PlansSection } from "@/components/karthik-sections";
+import { AuditSection, ConditionsSection, CostSection, EmailsSection, HealthPanel, PlansSection, RiskCard } from "@/components/karthik-sections";
 import { KarthikKpis } from "@/components/live-panels";
 import { PaceMeter } from "@/components/pace-meter";
 import { PositionsGrid } from "@/components/positions-grid";
@@ -98,6 +98,7 @@ async function KarthikBody() {
           <div className="card"><header className="card__head"><h3>Where the money sits</h3><span className="muted small">Weight of each holding against the cap</span></header><AllocationCard initial={v.live} capPct={cond.params.maxPositionPct} /></div>
           <HealthPanel h={v.health} now={now} />
         </div>
+        <RiskCard risk={v.risk} live={v.live} />
       </section>
 
       <section id="trades" className="section" aria-labelledby="trades-h">

@@ -112,8 +112,8 @@ export function renderReport(d: ReportData, now: Date, appUrl: string): { subjec
       const sizeTxt = `${n(t.qty)} shares, about ${usd(n(t.planned_notional))}`;
       const why = `${String(t.quote ?? t.news_title ?? "").replace(/\s+/g, " ").slice(0, 220)}`;
       const tail = `Reported by ${t.source_name ?? "the news feed"}. Sell by ${String(t.exit_by).slice(0, 10)}, stop ${money(t.stop_price)}, target ${money(t.target_price)}. Score ${n(t.score).toFixed(2)}.`;
-      T.push(` - BUY ${who}: ${sizeTxt}.`, `     Why: \u201C${why}\u201D`, `     ${tail}`, `     News: ${t.news_url}`);
-      H.push(`<div style="margin:8px 0 8px 12px;font:14px/1.5 Arial;color:#1c2333"><b>BUY ${esc(who)}</b>: ${esc(sizeTxt)}.<br><i>Why:</i> \u201C${esc(why)}\u201D<br><span style="color:#5a6478">${esc(tail)}</span><br><a href="${esc(String(t.news_url))}" style="color:#8a6d2f">Read the news</a></div>`);
+      T.push(` - BUY ${who}: ${sizeTxt}.`, `     Why: \u201C${why}\u201D`, `     ${tail}`, `     News: ${t.news_url}`, `     Evidence page: ${appUrl}/evidence/${t.id}`);
+      H.push(`<div style="margin:8px 0 8px 12px;font:14px/1.5 Arial;color:#1c2333"><b>BUY ${esc(who)}</b>: ${esc(sizeTxt)}.<br><i>Why:</i> \u201C${esc(why)}\u201D<br><span style="color:#5a6478">${esc(tail)}</span><br><a href="${esc(String(t.news_url))}" style="color:#8a6d2f">Read the news</a> &middot; <a href="${esc(appUrl)}/evidence/${esc(String(t.id))}" style="color:#8a6d2f">Evidence page</a></div>`);
     }
     p("Each trade's full written reason, score breakdown and link check are on the dashboard.");
   }
@@ -121,7 +121,7 @@ export function renderReport(d: ReportData, now: Date, appUrl: string): { subjec
   h("Since the last report");
   if (d.closed.length === 0 && d.opened.length === 0) p("No trades were bought or sold since the last report.");
   for (const t of d.withdrawn) li(`Not bought: ${t.ticker}${t.company ? ` (${t.company})` : ""}. ${String(t.note ?? "").slice(0, 300)}`);
-  for (const t of d.opened) li(`Bought ${n(t.qty)} ${t.ticker}${t.company ? ` (${t.company})` : ""} at ${money(t.entry_price)}; to be sold by ${String(t.exit_by).slice(0, 10)}, stop ${money(t.stop_price)}, target ${money(t.target_price)}. Because: \u201C${String(t.quote ?? t.news_title ?? "").replace(/\s+/g, " ").slice(0, 200)}\u201D News: ${t.news_url}`);
+  for (const t of d.opened) li(`Bought ${n(t.qty)} ${t.ticker}${t.company ? ` (${t.company})` : ""} at ${money(t.entry_price)}; to be sold by ${String(t.exit_by).slice(0, 10)}, stop ${money(t.stop_price)}, target ${money(t.target_price)}. Because: \u201C${String(t.quote ?? t.news_title ?? "").replace(/\s+/g, " ").slice(0, 200)}\u201D News: ${t.news_url} Evidence page: ${appUrl}/evidence/${t.id}`);
   for (const t of d.closed) li(`Sold ${n(t.qty)} ${t.ticker} at ${money(t.exit_price)} (${String(t.exit_reason ?? "").replace(/_/g, " ")}): ${n(t.pnl) >= 0 ? "gain" : "loss"} of ${usd(Math.abs(n(t.pnl)), 2)} (${pct(n(t.return_pct))}). It was bought because: ${String(t.quote ?? t.news_title ?? "").slice(0, 160)}`);
   if (d.carried.length) {
     p("Still held from earlier:");

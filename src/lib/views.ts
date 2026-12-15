@@ -62,6 +62,8 @@ export interface LiveState {
   totalPnlPct: number;
   positions: PositionView[];
   tape: TapeItem[];
+  /** The S&P 500 (SPY) since the close before the pilot began, for comparison; null until a starting price is stored. */
+  spyPct: number | null;
 }
 
 export interface BrokerMatch {
@@ -182,6 +184,8 @@ export interface EmailView {
   to: string | null;
   subject: string | null;
   bodyPreview: string;
+  /** The whole message, up to 6,000 characters. */
+  body: string;
   ts: string;
   status: string;
   authorized: boolean | null;
@@ -222,7 +226,21 @@ export interface HealthView {
   alerts: string[];
 }
 
+export interface RiskView {
+  /** Loss if every open position were sold at its stop, measured from what was paid. */
+  worstCaseUsd: number;
+  worstCasePct: number;
+  cashPct: number;
+  investedPct: number;
+  largestTicker: string | null;
+  largestPct: number;
+  stopsWorking: number;
+  positions: number;
+  bySector: { sector: string; pct: number }[];
+}
+
 export interface KarthikView {
+  risk: RiskView;
   live: LiveState;
   curve: CurvePoint[];
   pace: PaceView;
@@ -310,6 +328,7 @@ async function computeLive(q: Queryable, now: Date): Promise<LiveState> {
   let cash = START_EQUITY + closedPnl;
   let lastEquity = START_EQUITY;
   let prices: Record<string, { price: number | null; prevClose: number | null }> = {};
+  const spyBase = (await q.query<Row>("select value from anchor.kv where key = 'spy_base'"))[0]?.value as { price?: number } | undefined;
   let brokerPositions: { symbol: string; qty: number; marketValue: number; currentPrice: number; unrealizedPl: number }[] = [];
   try {
     const b = getBroker();
@@ -368,6 +387,7 @@ async function computeLive(q: Queryable, now: Date): Promise<LiveState> {
     totalPnlPct: (totalPnl / START_EQUITY) * 100,
     positions,
     tape,
+    spyPct: spyBase?.price && prices.SPY?.price ? ((prices.SPY.price as number) / spyBase.price - 1) * 100 : null,
   };
 }
 
@@ -475,7 +495,7 @@ export async function getEmails(q: Queryable, limit = 60): Promise<EmailView[]> 
   const shown = r.filter((e) => !(e.direction === "out" && e.status === "failed" && sent.has(`${e.kind}|${e.subject}`)));
   const own = getEnv().smtpUser.toLowerCase();
   const who = (a: unknown): string | null => (a == null ? null : String(a).toLowerCase() === own ? "Anchorline pilot desk" : (a as string));
-  return shown.map((e) => ({ id: n(e.id), direction: e.direction as "in" | "out", kind: String(e.kind), from: who(e.from_addr), to: who(e.to_addr), subject: (e.subject as string) ?? null, bodyPreview: String(e.body ?? "").replace(/\s+/g, " ").slice(0, 400), ts: iso(e.ts) as string, status: String(e.status), authorized: e.authorized == null ? null : Boolean(e.authorized), intent: (e.intent as string) ?? null, note: tidy(e) }));
+  return shown.map((e) => ({ id: n(e.id), direction: e.direction as "in" | "out", kind: String(e.kind), from: who(e.from_addr), to: who(e.to_addr), subject: (e.subject as string) ?? null, bodyPreview: String(e.body ?? "").replace(/\s+/g, " ").slice(0, 400), body: String(e.body ?? "").replace(/\r\n/g, "\n").slice(0, 6000), ts: iso(e.ts) as string, status: String(e.status), authorized: e.authorized == null ? null : Boolean(e.authorized), intent: (e.intent as string) ?? null, note: tidy(e) }));
 }
 
 export async function getConditionsTimeline(q: Queryable): Promise<ConditionsView[]> {
@@ -521,11 +541,42 @@ export function withLive(curve: CurvePoint[], live: Pick<LiveState, "source" | "
   return [...curve, { ts: live.asOf, equity: live.equity }];
 }
 
+async function computeRisk(q: Queryable, live: LiveState): Promise<RiskView> {
+  const rows = await q.query<Row>("select t.ticker, t.qty, t.entry_price, t.stop_price, t.protective_order_id, e.sector from anchor.trades t left join anchor.events e on e.id = t.event_id where t.status in ('open','closing')");
+  let worst = 0;
+  let stops = 0;
+  const sectors = new Map<string, number>();
+  for (const r of rows) {
+    const qty = n(r.qty);
+    const entry = nn(r.entry_price);
+    const stop = nn(r.stop_price);
+    if (entry != null && stop != null) worst += Math.max(0, qty * (entry - stop));
+    if (r.protective_order_id) stops++;
+    const pos = live.positions.find((p) => p.ticker.toUpperCase() === String(r.ticker).toUpperCase());
+    const sec = (r.sector as string | null)?.trim() || "unknown";
+    sectors.set(sec, (sectors.get(sec) ?? 0) + (pos?.weightPct ?? 0));
+  }
+  const largest = [...live.positions].sort((a, b) => b.weightPct - a.weightPct)[0];
+  const cashPct = live.equity > 0 ? (live.cash / live.equity) * 100 : 100;
+  return {
+    worstCaseUsd: worst,
+    worstCasePct: live.equity > 0 ? (worst / live.equity) * 100 : 0,
+    cashPct,
+    investedPct: 100 - cashPct,
+    largestTicker: largest?.ticker ?? null,
+    largestPct: largest?.weightPct ?? 0,
+    stopsWorking: stops,
+    positions: rows.length,
+    bySector: [...sectors.entries()].map(([sector, pct]) => ({ sector, pct })).sort((a, b) => b.pct - a.pct),
+  };
+}
+
 async function computeKarthikView(q: Queryable, now = new Date()): Promise<KarthikView> {
   const [live, curve, pace, trades, plans, sources, trustMoves, conditions, emails, cost, audit, health] = await Promise.all([
     getLive(q, now), getCurve(q), getPace(q, now), getTrades(q), getPlans(q), getSources(q), getTrustMoves(q), getConditionsTimeline(q), getEmails(q), getCost(q), getAudit(q), getHealth(q),
   ]);
-  return { live, curve: withLive(curve, live), pace, trades, plans, sources, trustMoves, conditions, emails, cost, audit, health };
+  const risk = await computeRisk(q, live);
+  return { risk, live, curve: withLive(curve, live), pace, trades, plans, sources, trustMoves, conditions, emails, cost, audit, health };
 }
 
 async function computeAnandView(q: Queryable, now = new Date()): Promise<AnandView> {

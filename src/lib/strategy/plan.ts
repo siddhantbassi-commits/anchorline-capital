@@ -347,11 +347,15 @@ export async function buildPlan(q: Queryable, broker: Broker, now: Date, opts: {
   const insertTrades = async (planId: number): Promise<void> => {
     for (const x of chosen) {
       const reason = buildReason(x.c, { qty: x.qty, notional: x.notional, equity: account.equity, exitBy: x.exitBy, stop: x.stop, target: x.target, verifyNote: x.verify, now });
-      await q.query(
+      const ins = await q.query(
         `insert into anchor.trades (ticker, plan_id, event_id, news_id, source_id, status, qty, planned_notional, ref_price, reason, conviction, score, stop_price, target_price, exit_by, conditions_version, company, event_type, news_url, news_title, quote)
-         values ($1,$2,$3,$4,$5,'planned',$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+         values ($1,$2,$3,$4,$5,'planned',$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) returning id`,
         [x.c.ticker, planId, x.c.eventId, x.c.newsId, x.c.sourceId, x.qty, x.notional, x.c.price, reason, x.c.confidence, x.c.score, x.stop, x.target, x.exitBy, cond.version, x.c.company, x.c.eventType, x.c.url, x.c.title, x.c.quote],
       );
+      // The same facts are kept on our own site, so the trade can be checked even when the publisher's page cannot be opened by a tool.
+      const appUrl = getEnv().appUrl;
+      const tid = (ins as unknown as { id: number }[])[0]?.id;
+      if (appUrl && tid != null) await q.query("update anchor.trades set reason = reason || $2 where id = $1", [tid, ` Evidence page on this site: ${appUrl}/evidence/${tid}`]);
     }
   };
   if (opts.append && prior[0]) {

@@ -951,8 +951,8 @@ abbr { text-decoration: none; }
 @media (max-width: 900px) {
   .split--even { grid-template-columns: 1fr; }
   .topbar__in { grid-template-columns: 1fr auto; }
-  .topbar__in .nav { grid-column: 1 / -1; grid-row: 2; justify-self: stretch; display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
-  .nav__link { text-align: center; padding: 8px 4px; font-size: 0.86rem; white-space: nowrap; }
+  .topbar__in .nav { grid-column: 1 / -1; grid-row: 2; justify-self: stretch; display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; }
+  .nav__link { text-align: center; padding: 8px 2px; font-size: 0.78rem; white-space: nowrap; }
   .tape__session { display: none; }
 }
 @media (max-width: 640px) {
@@ -1007,3 +1007,27 @@ abbr { text-decoration: none; }
 .newslink { min-height: 24px; padding: 3px 0; }
 .how__where a { display: inline-block; padding: 6px 0; }
 .footer__links a { display: inline-block; padding: 12px 8px; }
+
+/* ---------- live checks ---------- */
+.chk__summary { margin-top: 14px; font-size: 1rem; }
+.chk__row .how__rule { display: flex; gap: 8px; align-items: flex-start; }
+.chk__row--pass .how__rule svg { color: var(--gain); }
+.chk__row--watch .how__rule svg { color: var(--amber); }
+.chk__row--pending .how__rule svg { color: var(--mute); }
+.chk__verdict { margin: 0; }
+.evidence { max-width: 72ch; margin: 20px 0 28px; }
+
+.riskcard { margin-top: 18px; }
+.riskgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px 22px; margin: 0 0 16px; }
+.riskgrid dt { font-size: 0.78rem; color: var(--mute); text-transform: uppercase; letter-spacing: 0.08em; }
+.riskgrid dd { margin: 2px 0 0; font-size: 1.15rem; }
+.riskgrid small { font-size: 0.8rem; color: var(--ink2); }
+.sectorbars { display: grid; gap: 6px; margin-bottom: 14px; }
+.sectorbar { display: grid; grid-template-columns: 8rem minmax(0, 1fr) 3.6rem; gap: 10px; align-items: center; font-size: 0.88rem; }
+.sectorbar__name { text-transform: capitalize; color: var(--ink2); }
+.sectorbar__track { height: 8px; border-radius: 99px; background: var(--t2); overflow: hidden; }
+.sectorbar__track span { display: block; height: 100%; background: var(--brass); border-radius: 99px; }
+.sectorbar__pct { text-align: right; }
+.riskcard__bench { margin: 0; font-size: 0.9rem; color: var(--ink2); }
+.email__full { white-space: pre-wrap; word-break: break-word; font: 400 0.85rem/1.55 var(--font-m); background: var(--t1); padding: 12px 14px; border-radius: 10px; max-height: 420px; overflow: auto; margin: 8px 0 0; }
+@media (max-width: 640px) { .sectorbar { grid-template-columns: 6rem minmax(0, 1fr) 3.2rem; } }

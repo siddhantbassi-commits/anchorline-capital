@@ -36,7 +36,7 @@ export default function HowPage() {
       <Reveal>
         <p className="eyebrow">How it decides</p>
         <h1>Every rule, and where to see it</h1>
-        <p className="lede">The pilot brief set the rules. This page lists each one, what the system does about it, and the place on these dashboards where you can check it yourself.</p>
+        <p className="lede">The pilot brief set the rules. This page lists each one, what the system does about it, and the place on these dashboards where you can check it yourself. For the same rules computed from the live records right now, open the <a href="/compliance">live checks</a>.</p>
       </Reveal>
 
       <section aria-labelledby="rules-h" className="section">

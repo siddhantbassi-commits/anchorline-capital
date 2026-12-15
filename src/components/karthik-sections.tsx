@@ -1,4 +1,4 @@
-import type { ConditionsView, CostDay, EmailView, HealthView, PlanView } from "@/lib/views";
+import type { ConditionsView, CostDay, EmailView, HealthView, LiveState, PlanView, RiskView } from "@/lib/views";
 import { fmtDate, fmtDateTime, fmtDayLong, fmtInr, fmtInt, fmtUsd } from "./format";
 
 const cap = (v: string): string => v.charAt(0).toUpperCase() + v.slice(1);
@@ -114,7 +114,7 @@ export function EmailsSection({ emails }: { emails: EmailView[] }) {
           <p className="email__subject">{e.subject ?? "(no subject)"}</p>
           <p className="email__addr muted">{e.direction === "in" ? `From ${e.from ?? "unknown"}` : `To ${e.to ?? "unknown"}`}</p>
           {e.note && <p className="email__note">{e.note}</p>}
-          {e.bodyPreview && <details className="email__body"><summary>Read the message</summary><p>{e.bodyPreview}{e.bodyPreview.length >= 400 ? "…" : ""}</p></details>}
+          {e.body && <details className="email__body"><summary>Read the whole message</summary><pre className="email__full">{e.body}</pre></details>}
         </li>
       ))}
     </ul>
@@ -202,6 +202,40 @@ export function AuditSection({ audit }: { audit: { ts: string; kind: string; mes
           </li>
         ))}
       </ol>
+    </div>
+  );
+}
+
+
+const signedPct = (v: number): string => `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`;
+
+/** How much could be lost, where the money sits by sector, and how the portfolio compares with simply holding the S&P 500. */
+export function RiskCard({ risk, live }: { risk: RiskView; live: LiveState }) {
+  const spy = live.spyPct;
+  const diff = spy != null ? live.totalPnlPct - spy : null;
+  return (
+    <div className="card riskcard">
+      <header className="card__head"><h3>Risk at a glance</h3><span className="muted small">Computed from the live positions</span></header>
+      {risk.positions === 0 ? (
+        <p className="muted">Nothing is held, so nothing is at risk right now.</p>
+      ) : (
+        <dl className="riskgrid">
+          <div><dt>If every stop were hit</dt><dd className="num">{fmtUsd(risk.worstCaseUsd, 0)} <small>({risk.worstCasePct.toFixed(2)}% of the account)</small></dd></div>
+          <div><dt>Stops working at Alpaca</dt><dd className="num">{risk.stopsWorking} of {risk.positions}</dd></div>
+          <div><dt>Invested / cash</dt><dd className="num">{risk.investedPct.toFixed(0)}% / {risk.cashPct.toFixed(0)}%</dd></div>
+          <div><dt>Largest holding</dt><dd className="num">{risk.largestTicker ?? "n/a"} {risk.largestPct.toFixed(1)}%</dd></div>
+        </dl>
+      )}
+      {risk.bySector.length > 0 && (
+        <div className="sectorbars" role="img" aria-label={`Share of the portfolio by sector: ${risk.bySector.map((s) => `${s.sector} ${s.pct.toFixed(1)}%`).join(", ")}`}>
+          {risk.bySector.map((s) => (
+            <div key={s.sector} className="sectorbar"><span className="sectorbar__name">{s.sector}</span><span className="sectorbar__track"><span style={{ width: `${Math.min(100, s.pct * 2.5)}%` }} /></span><span className="num sectorbar__pct">{s.pct.toFixed(1)}%</span></div>
+          ))}
+        </div>
+      )}
+      <p className="riskcard__bench">
+        {spy == null ? "The S&P 500 comparison appears once its starting level is recorded." : <>Since the close before the pilot began: portfolio <b className="num">{signedPct(live.totalPnlPct)}</b>, S&amp;P 500 (SPY) <b className="num">{signedPct(spy)}</b>, a difference of <b className="num">{signedPct(diff as number)}</b> points. Only a fraction of the account is invested, so this is a comparison, not a fair race.</>}
+      </p>
     </div>
   );
 }

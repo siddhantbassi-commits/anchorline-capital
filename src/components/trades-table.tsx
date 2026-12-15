@@ -160,6 +160,7 @@ function TradeDetail({ r }: { r: TradeRow }) {
         ) : (
           <p className="muted">No article link was recorded for this trade.</p>
         )}
+        <p className="muted small">The headline, the sentence and the link check are also kept on this site: <a href={`/evidence/${t.id}`}>evidence page for this trade</a>.</p>
         {t.linkCheck && (
           <p className={`linkcheck linkcheck--${t.linkCheck.ok ? (t.linkCheck.access === "blocked" ? "blocked" : "ok") : "bad"}`}>
             <b>Link check{t.linkCheck.at ? `, ${fmtDateTime(t.linkCheck.at)}` : ""}:</b>{" "}
