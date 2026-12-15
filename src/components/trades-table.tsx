@@ -42,7 +42,7 @@ export function TradesTable({ rows, hasEverTraded }: { rows: AnyRow[]; hasEverTr
   const uid = useId();
   const counts = useMemo(() => ({ all: rows.filter((r) => inFilter(r, "all")).length, open: rows.filter((r) => inFilter(r, "open")).length, closed: rows.filter((r) => inFilter(r, "closed")).length, "not-taken": rows.filter((r) => inFilter(r, "not-taken")).length }), [rows]);
   const shown = rows.filter((r) => inFilter(r, filter));
-  const tabs: { id: Filter; label: string }[] = [{ id: "all", label: "All" }, { id: "open", label: "Open" }, { id: "closed", label: "Closed" }, { id: "not-taken", label: "Not taken" }];
+  const tabs: { id: Filter; label: string }[] = [{ id: "all", label: "All" }, { id: "open", label: "Open" }, { id: "closed", label: "Closed" }, { id: "not-taken", label: "Withdrawn or not bought" }];
   const key = (r: AnyRow) => (r.kind === "trade" ? `t${r.trade.id}` : r.key);
 
   return (

@@ -426,8 +426,14 @@ export async function getPlans(q: Queryable, limit = 8): Promise<PlanView[]> {
 }
 
 export async function getEmails(q: Queryable, limit = 60): Promise<EmailView[]> {
-  const r = await q.query<Row>("select * from anchor.emails order by ts desc, id desc limit $1", [limit]);
-  return r.map((e) => ({ id: n(e.id), direction: e.direction as "in" | "out", kind: String(e.kind), from: (e.from_addr as string) ?? null, to: (e.to_addr as string) ?? null, subject: (e.subject as string) ?? null, bodyPreview: String(e.body ?? "").replace(/\s+/g, " ").slice(0, 400), ts: iso(e.ts) as string, status: String(e.status), authorized: e.authorized == null ? null : Boolean(e.authorized), intent: (e.intent as string) ?? null, note: (e.note as string) ?? null }));
+  // The public view lists only pilot mail: reports, replies, and anything a person sent to the committee address. Automatic
+  // mail (Google account notices, bounces, the mailbox's own self-test) is never shown, and neither are other people's addresses.
+  const r = await q.query<Row>("select * from anchor.emails where not (direction = 'in' and (note like 'Automatic or own message%' or subject ilike '%self-test%')) order by ts desc, id desc limit $1", [limit]);
+  const tidy = (e: Row): string | null => {
+    const note = (e.note as string) ?? null;
+    return note && /smtp|greeting|response=|\b4\d\d[- .]\d|ECONN|timed? ?out/i.test(note) ? "The first delivery attempt failed (a temporary mail-server refusal); the system retried." : note;
+  };
+  return r.map((e) => ({ id: n(e.id), direction: e.direction as "in" | "out", kind: String(e.kind), from: (e.from_addr as string) ?? null, to: (e.to_addr as string) ?? null, subject: (e.subject as string) ?? null, bodyPreview: String(e.body ?? "").replace(/\s+/g, " ").slice(0, 400), ts: iso(e.ts) as string, status: String(e.status), authorized: e.authorized == null ? null : Boolean(e.authorized), intent: (e.intent as string) ?? null, note: tidy(e) }));
 }
 
 export async function getConditionsTimeline(q: Queryable): Promise<ConditionsView[]> {

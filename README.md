@@ -5,6 +5,9 @@ An autonomous system that reads public company news, trades a **$100,000 Alpaca 
 - Live system: https://anchorline-capital-theta.vercel.app
 - Dashboards: `/karthik` (everything), `/family` (a family's share), `/anand` (owner summary). No login.
 - Health: `/api/health`
+- Code: https://github.com/siddhantbassi-commits/anchorline-capital (private during the pilot; made public or shared at submission)
+- Pilot window: the submission deadline was extended, so the system went live on Tue 15 Dec 2026 and runs on every US trading day until `PILOT_END_DATE` (set to Mon 21 Dec, to be confirmed against the official window). Mon 14 Dec had already passed. The 20-trade pace target is checked against Fri 18 Dec, the last day the brief names.
+- Family pages: `/family` lists all 14 family links; they are open on purpose so any one can be opened without a login.
 
 ## The idea in one line
 
@@ -26,7 +29,7 @@ News feeds ──► ingest + dedupe ──► reader (Gemini, strict JSON) ─�
 | Rule in the brief | Enforced by | Where |
 |---|---|---|
 | Fully autonomous, nobody awake | Supabase `pg_cron` calls `/api/worker/tick` every minute; GitHub Actions every 5 minutes as a backup; every step idempotent | `src/lib/jobs/tick.ts`, `.github/workflows/tick.yml` |
-| Every position opened for a specific news event | A trade needs a verified quote from the article and an opened, checked link | `src/lib/strategy/plan.ts`, `src/lib/news/verify.ts` |
+| Every position opened for a specific news event | A trade needs a verified quote from the article and a link that is opened and checked against the headline; some publishers (for example MarketScreener, Morningstar) refuse automated requests with HTTP 403 while opening for people, so such links are accepted only for recognised publishers and marked "unconfirmed" | `src/lib/strategy/plan.ts`, `src/lib/news/verify.ts` |
 | Sold within 3 trading days | Exit date set at fill (entry day counts as day 1), monitor every minute, forced sell before the close of the last day, catch-up if a tick is missed | `src/lib/strategy/exits.ts`, `src/lib/exec/trading.ts` |
 | No stock above 10% | Entry sized to 90% of the cap including shares already held, re-checked at the open, drift trimmed | `src/lib/strategy/risk.ts` |
 | Never run out of cash | Sized from `cash`, never buying power; reserve kept; assertions before every order | `src/lib/strategy/risk.ts` |

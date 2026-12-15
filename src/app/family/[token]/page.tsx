@@ -58,7 +58,7 @@ export default async function FamilyPage({ params }: { params: Promise<{ token: 
           <ul className="activity activity--compact">
             {v.recent.map((r, i) => (
               <Reveal as="li" key={`${r.ticker}-${r.date}-${i}`} delay={0.2 + i * 0.04} className="card act act--row">
-                <div><h3 className="act__title">{r.status === "closed" || r.status === "open" || r.status === "closing" ? r.summary : `We looked at ${r.ticker} but did not buy it`}</h3><p className="act__meta">{fmtDate(r.date)}</p></div>
+                <div><h3 className="act__title">{r.status === "closed" || r.status === "open" || r.status === "closing" ? r.summary : r.status === "planned" || r.status === "submitted" ? `${r.ticker}: planned for the open` : `We looked at ${r.ticker} but did not buy it`}</h3><p className="act__meta">{fmtDate(r.date)}</p></div>
                 {r.pnl != null && <p className={`act__amt num tone-${tone(r.pnl)}`}>{fmtSignedUsd(r.pnl)}</p>}
               </Reveal>
             ))}

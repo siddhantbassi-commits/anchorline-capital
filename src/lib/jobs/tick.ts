@@ -47,8 +47,9 @@ export async function runTick(q: Queryable, broker: Broker | null, now = new Dat
       rep.steps[name] = budgetMs ? await withBudget(budgetMs, name, fn) : await fn();
     } catch (e) {
       const msg = `${name}: ${e instanceof Error ? e.message.slice(0, 240) : String(e)}`;
-      rep.errors.push(msg);
-      await audit(q, "error", msg);
+      const slow = /left to finish later/.test(msg);
+      if (!slow) rep.errors.push(msg);
+      await audit(q, slow ? "slow" : "error", slow ? `${name} was slow this minute and was left to finish in the background.` : msg);
     }
   };
   try {

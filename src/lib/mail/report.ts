@@ -68,7 +68,7 @@ export async function gatherReport(q: Queryable, broker: Broker | null, now: Dat
     skippedTop: ((plan?.skipped as { ticker: string; why: string }[]) ?? []).slice(0, 4),
     carried: await q.query<Row>("select * from anchor.trades where status in ('open','closing') and (entry_at <= $1 or entry_at is null) order by exit_by", [cursor]),
     conditionsVersion: cond.version, conditionLines: describeConditions(cond.params), lastChange: chg ? `${chg.summary} (from ${fmtNy(new Date(iso(chg.effective_from) as string))})` : null,
-    mails: await q.query<Row>("select from_addr, subject, status, intent, note, authorized, ts from anchor.emails where direction = 'in' and ts > $1 order by ts", [cursor]),
+    mails: await q.query<Row>("select from_addr, subject, status, intent, note, authorized, ts from anchor.emails where direction = 'in' and ts > $1 and not (note like 'Automatic or own message%') order by ts", [cursor]),
     trustMoves: await q.query<Row>("select l.*, s.name as source_name, t.ticker from anchor.source_trust_log l join anchor.sources s on s.id = l.source_id left join anchor.trades t on t.id = l.trade_id where l.ts > $1 order by l.ts", [cursor]),
     llmUsd: n(spent?.usd), llmCalls: n(spent?.c), pace: { done, open }, alerts,
   };
