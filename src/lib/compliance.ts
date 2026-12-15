@@ -77,7 +77,7 @@ export async function getCompliance(q: Queryable, now = new Date()): Promise<Com
   add("count", `At least ${pace.target} completed trades, but never a trade without a good reason`, pace.completed >= pace.target ? "pass" : "watch", `${pace.completed} completed, ${pace.open} open, ${need} more needed beyond those open, over ${pace.sessionsLeft} remaining session${pace.sessionsLeft === 1 ? "" : "s"}. Weak ideas are left out on purpose and listed with the reason.`, "/karthik#overview");
 
   // 10. Daily report
-  const rep = (await q.query<Row>("select ts from anchor.emails where direction = 'out' and kind = 'report' and status = 'sent' order by ts desc limit 1"))[0];
+  const rep = (await q.query<Row>("select ts from anchor.emails where direction = 'out' and kind = 'daily_report' and status = 'sent' order by ts desc limit 1"))[0];
   const repTs = rep ? new Date(String(rep.ts)) : null;
   const p = repTs ? nyParts(repTs) : null;
   const beforeOpen = p ? p.hh * 60 + p.mm < 9 * 60 + 30 : false;

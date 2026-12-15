@@ -167,4 +167,11 @@ describe("live checks page data", () => {
     expect(v.rows.find((r) => r.id === "paper")?.verdict).toBe("pass");
     expect(v.rows.find((r) => r.id === "learning")?.verdict).toBe("pending");
   });
+  it("recognises a report that was sent before the open", async () => {
+    const { getCompliance } = await import("@/lib/compliance");
+    await db.query("insert into anchor.emails (direction, kind, to_addr, subject, body, ts, status) values ('out','daily_report','squad_1@pg27.mesaschool.co','r','b','2026-12-15T13:15:00Z','sent')");
+    const v = await getCompliance(db, new Date("2026-12-15T16:00:00Z"));
+    expect(v.rows.find((r) => r.id === "report")?.verdict).toBe("pass");
+    expect(v.rows.find((r) => r.id === "recipients")?.verdict).toBe("pass");
+  });
 });
