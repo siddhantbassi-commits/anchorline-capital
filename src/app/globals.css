@@ -990,3 +990,11 @@ abbr { text-decoration: none; }
 .how__what { margin: 0; color: var(--ink2); font-size: 0.95rem; }
 .how__where { margin: 0; font-size: 0.88rem; margin-top: auto; }
 .plainlist { padding-left: 1.2rem; display: grid; gap: 8px; max-width: 70ch; color: var(--ink2); }
+
+.oid { font: 500 0.78rem/1.4 var(--font-m); word-break: break-all; color: var(--ink2); }
+.export { margin-top: 14px; }
+
+.matchchip { margin: 0 0 14px; padding: 10px 14px; border-radius: 10px; font-size: 0.88rem; color: var(--ink2); border: 1px solid transparent; }
+.matchchip b { color: var(--ink); }
+.matchchip--ok { background: var(--gain-bg); border-color: var(--gain-line); }
+.matchchip--warn { background: var(--amber-bg); border-color: var(--amber-line); }

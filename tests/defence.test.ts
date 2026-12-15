@@ -4,7 +4,8 @@ import type { Db } from "@/lib/db/port";
 import { seed } from "@/lib/store";
 import { buildPlan, MAX_PER_THEME } from "@/lib/strategy/plan";
 import { verifyUrl } from "@/lib/news/verify";
-import { getTrades } from "@/lib/views";
+import { brokerMatch, getTrades, type LiveState } from "@/lib/views";
+import { csvCell } from "@/app/api/export/trades/route";
 import { FakeBroker } from "./helpers/fake-broker";
 
 let db: Db;
@@ -90,5 +91,31 @@ describe("link check receipt", () => {
     expect(t.linkCheck!.access).toBe("blocked");
     expect(t.linkCheck!.ok).toBe(true);
     expect(t.reason).toContain("blocks automated checks");
+  });
+});
+
+describe("spreadsheet export and broker match", () => {
+  it("defuses spreadsheet formulas from headlines and quotes cells safely", () => {
+    expect(csvCell("=HYPERLINK(\"http://evil\")")).toBe('"\'=HYPERLINK(""http://evil"")"');
+    expect(csvCell("+1 call")).toBe("'+1 call");
+    expect(csvCell("@SUM(A1)")).toBe("'@SUM(A1)");
+    expect(csvCell("a, b")).toBe('"a, b"');
+    expect(csvCell(null)).toBe("");
+    expect(csvCell(-3.5)).toBe("'-3.5");
+    expect(csvCell("line1\nline2")).toBe('"line1\nline2"');
+  });
+
+  const pos = (ticker: string, qty: number) => ({ ticker, qty }) as LiveState["positions"][number];
+  it("agrees when broker positions and open trades are the same, share for share", () => {
+    const m = brokerMatch([{ id: 1, ticker: "RTX", status: "open", qty: 21 }, { id: 2, ticker: "SLB", status: "closed", qty: 5 }], { source: "live", positions: [pos("RTX", 21)] });
+    expect(m).toMatchObject({ checked: true, held: 1, agree: 1, problems: [] });
+  });
+  it("reports a missing position, a different quantity and an untracked holding", () => {
+    const m = brokerMatch([{ id: 1, ticker: "RTX", status: "open", qty: 21 }, { id: 2, ticker: "DLR", status: "open", qty: 27 }], { source: "live", positions: [pos("RTX", 20), pos("XYZ", 3)] });
+    expect(m.problems.length).toBe(3);
+    expect(m.agree).toBe(0);
+  });
+  it("makes no claim when the broker could not be read", () => {
+    expect(brokerMatch([], { source: "recorded", positions: [] }).checked).toBe(false);
   });
 });

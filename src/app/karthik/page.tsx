@@ -19,7 +19,7 @@ import { TrustGauge, TrustMoves } from "@/components/trust-gauge";
 import { currentConditions } from "@/lib/store";
 import { EVENT_LABEL } from "@/lib/strategy/plan";
 import { nyDate } from "@/lib/time";
-import { getKarthikView, START_EQUITY, type SourceView, type TrustMove } from "@/lib/views";
+import { brokerMatch, getKarthikView, START_EQUITY, type SourceView, type TrustMove } from "@/lib/views";
 import { getData } from "../_lib/data";
 
 export const dynamic = "force-dynamic";
@@ -65,6 +65,7 @@ async function KarthikBody() {
   const today = nyDate(now);
   const latestCost = v.cost[0];
   const hasTraded = v.trades.some((t) => t.entryAt != null);
+  const match = brokerMatch(v.trades, v.live);
 
   const rows: AnyRow[] = [
     ...v.trades.map<AnyRow>((t) => ({ kind: "trade", trade: t, eventLabel: t.eventType ? EVENT_LABEL[t.eventType] ?? null : null, trustAtTime: trustAt(t.sourceId, t.entryAt ?? t.createdAt, v.sources, v.trustMoves), trustNow: v.sources.find((s) => s.id === t.sourceId)?.trust ?? null })),
@@ -108,6 +109,7 @@ async function KarthikBody() {
           </div>
         )}
         <TradesTable rows={rows} hasEverTraded={hasTraded} />
+        <p className="muted small export"><a href="/api/export/trades" download>Download every trade as a spreadsheet (CSV)</a>, with the reason, news link, link check and the Alpaca order numbers to match against the broker&rsquo;s own records.</p>
       </section>
 
       <section id="plan" className="section" aria-labelledby="plan-h">
@@ -117,6 +119,12 @@ async function KarthikBody() {
 
       <section id="positions" className="section" aria-labelledby="positions-h">
         <Head id="positions" title="Positions" lede="Each ring counts the trading days left before the position must be sold." />
+        {match.checked && (
+          <p className={`matchchip ${match.problems.length ? "matchchip--warn" : "matchchip--ok"}`} role="status">
+            <b>{match.problems.length ? "Records and broker differ" : "Records match Alpaca"}</b>
+            {match.problems.length ? `: ${match.problems.join("; ")}.` : match.held === 0 ? ": nothing held, nothing recorded as open." : `: all ${match.held} position${match.held === 1 ? "" : "s"} held at the broker agree with our open trades, share for share.`}
+          </p>
+        )}
         <PositionsGrid initial={v.live} maxDays={cond.params.maxHoldTradingDays} hasTraded={hasTraded} />
       </section>
 

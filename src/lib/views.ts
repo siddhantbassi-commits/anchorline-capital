@@ -64,6 +64,32 @@ export interface LiveState {
   tape: TapeItem[];
 }
 
+export interface BrokerMatch {
+  /** False when the broker could not be read just now, so no claim is made. */
+  checked: boolean;
+  held: number;
+  agree: number;
+  problems: string[];
+}
+
+/** Does what the broker holds agree with what our own records say is open? Pure function: positions come from the broker read, trades from our records. */
+export function brokerMatch(trades: { id: number; ticker: string; status: string; qty: number }[], live: Pick<LiveState, "source" | "positions">): BrokerMatch {
+  if (live.source !== "live") return { checked: false, held: 0, agree: 0, problems: [] };
+  const ours = trades.filter((t) => t.status === "open" || t.status === "closing");
+  const problems: string[] = [];
+  let agree = 0;
+  for (const t of ours) {
+    const p = live.positions.find((x) => x.ticker.toUpperCase() === t.ticker.toUpperCase());
+    if (!p) problems.push(`${t.ticker}: recorded as open but not held at the broker`);
+    else if (Math.abs(p.qty - t.qty) > 1e-6) problems.push(`${t.ticker}: ${t.qty} shares recorded, ${p.qty} held at the broker`);
+    else agree++;
+  }
+  // A buy that has just filled is still being recorded for a few seconds; that is not a difference.
+  const inFlight = trades.filter((t) => t.status === "submitted" || t.status === "planned");
+  for (const p of live.positions) if (!ours.some((t) => t.ticker.toUpperCase() === p.ticker.toUpperCase()) && !inFlight.some((t) => t.ticker.toUpperCase() === p.ticker.toUpperCase())) problems.push(`${p.ticker}: held at the broker but not in our open trades`);
+  return { checked: true, held: live.positions.length, agree, problems };
+}
+
 export interface TradeView {
   id: number;
   ticker: string;
@@ -90,6 +116,9 @@ export interface TradeView {
   note: string | null;
   createdAt: string;
   /** What happened when the news link was opened before the trade was planned. */
+  entryOrderId: string | null;
+  protectiveOrderId: string | null;
+  exitOrderId: string | null;
   linkCheck: { ok: boolean; status: number | null; at: string | null; note: string | null; access: "open" | "blocked" | "unknown" } | null;
 }
 
@@ -374,6 +403,9 @@ const tradeFrom = (r: Row): TradeView => ({
   conditionsVersion: nn(r.conditions_version),
   note: (r.note as string) ?? null,
   createdAt: iso(r.created_at) as string,
+  entryOrderId: (r.entry_order_id as string) ?? null,
+  protectiveOrderId: (r.protective_order_id as string) ?? null,
+  exitOrderId: (r.exit_order_id as string) ?? null,
   linkCheck: r.lc_at == null && r.lc_status == null ? null : { ok: Boolean(r.lc_ok), status: nn(r.lc_status), at: iso(r.lc_at), note: (r.lc_note as string) ?? null, access: r.lc_status == null ? "unknown" : [401, 403, 429, 999].includes(n(r.lc_status)) ? "blocked" : "open" },
 });
 

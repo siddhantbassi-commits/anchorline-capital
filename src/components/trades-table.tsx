@@ -179,6 +179,9 @@ function TradeDetail({ r }: { r: TradeRow }) {
           {t.status === "closed" && <div><dt>Exit</dt><dd><span className="num">{fmtDateTime(t.exitAt)} at {t.exitPrice != null ? fmtUsd(t.exitPrice) : "n/a"}</span><br />{exitLabel(t.exitReason)}</dd></div>}
           {taken && t.status !== "closed" && t.exitBy && <div><dt>Must be sold by</dt><dd>{fmtDate(t.exitBy)}</dd></div>}
           {t.status === "closed" && t.pnl != null && <div><dt>Result</dt><dd className={`num tone-${tone(t.pnl)}`}>{fmtSignedUsd(t.pnl)}{t.returnPct != null ? ` (${fmtSignedPct(t.returnPct)})` : ""}</dd></div>}
+          {t.entryOrderId && <div><dt>Alpaca buy order</dt><dd><code className="oid">{t.entryOrderId}</code></dd></div>}
+          {t.protectiveOrderId && <div><dt>Alpaca stop order</dt><dd><code className="oid">{t.protectiveOrderId}</code></dd></div>}
+          {t.exitOrderId && <div><dt>Alpaca sell order</dt><dd><code className="oid">{t.exitOrderId}</code></dd></div>}
           {t.conditionsVersion != null && <div><dt>Rules in force</dt><dd>Conditions version {t.conditionsVersion}</dd></div>}
         </dl>
       </section>
