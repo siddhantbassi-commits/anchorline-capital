@@ -5,7 +5,7 @@ An autonomous system that reads public company news, trades a **$100,000 Alpaca 
 - Live system: https://anchorline-capital-theta.vercel.app
 - Dashboards: `/karthik` (everything), `/family` (a family's share), `/anand` (owner summary). No login.
 - Health: `/api/health`
-- Code: https://github.com/siddhantbassi-commits/anchorline-capital (private during the pilot; made public or shared at submission)
+- Code: https://github.com/siddhantbassi-commits/anchorline-capital (public)
 - Pilot window: the submission deadline was extended, so the system went live on Tue 15 Dec 2026 and runs on every US trading day until `PILOT_END_DATE` (set to Mon 21 Dec, to be confirmed against the official window). Mon 14 Dec had already passed. The 20-trade pace target is checked against Fri 18 Dec, the last day the brief names.
 - Family pages: `/family` lists all 14 family links; they are open on purpose so any one can be opened without a login.
 
