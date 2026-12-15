@@ -40,7 +40,7 @@ describe("the day's clock", () => {
     const rep = await db.query<{ subject: string; body: string }>("select subject, body from anchor.emails where kind = 'daily_report'");
     expect(rep.length).toBe(1);
     expect(rep[0].body).toMatch(/ACME/);
-    expect(rep[0].body).toMatch(/Link: https:\/\/example.com\/a/);
+    expect(rep[0].body).toMatch(/News: https:\/\/example.com\/a/);
 
     await runTick(db, broker, at("2026-12-15T14:33:00Z")); // 09:33: before 09:35, no orders
     expect(broker.orders.length).toBe(0);

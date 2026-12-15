@@ -54,5 +54,9 @@ for (const s of p.skipped as any[]) {
 }
 console.log("skip reasons:", Object.entries(why).sort((a, b) => b[1] - a[1]).slice(0, 8));
 console.log("candidates:", (p.candidates as any[]).length, "top:", (p.candidates as any[]).slice(0, 8).map((c) => `${c.ticker} ${c.score}`).join(", "));
+const { gatherReport, renderReport } = await import("../src/lib/mail/report");
+const data = await gatherReport(db, broker, new Date(), "2026-12-15");
+const mail = renderReport(data, new Date(), "https://anchorline-capital-theta.vercel.app");
+console.log("\n===== REPORT PREVIEW (not sent) =====\nSubject: " + mail.subject + "\n" + mail.text + "\n=====");
 console.log("model calls:", (await db.query<any>("select count(*)::int c, sum(cost_usd) usd, sum((not ok)::int) bad from anchor.llm_calls"))[0]);
 await db.close();

@@ -66,7 +66,7 @@ export function scoreCandidate(i: ScoreInput): ScoreResult {
 
   let priced = 1;
   if (i.gapPct != null) {
-    if (i.gapPct >= 12) return { score: 0, parts, skip: `Already up ${i.gapPct.toFixed(1)}%: the news looks priced in.` };
+    if (i.gapPct >= 8) return { score: 0, parts, skip: `Already up ${i.gapPct.toFixed(1)}%: the news looks priced in.` };
     if (i.gapPct <= -6) return { score: 0, parts, skip: `Down ${Math.abs(i.gapPct).toFixed(1)}% despite the news: the market disagrees.` };
     if (i.gapPct > 6) priced = 0.5;
     else if (i.gapPct > 3) priced = 0.8;

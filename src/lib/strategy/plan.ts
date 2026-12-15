@@ -126,7 +126,13 @@ export async function loadCandidates(q: Queryable, now: Date): Promise<Candidate
 export function buildReason(c: CandidateRow, ctx: { qty: number; notional: number; equity: number; exitBy: string; stop: number; target: number; verifyNote: string; now: Date }): string {
   const pub = c.published ? `${fmtNy(new Date(c.published))} (${fmtIst(new Date(c.published))})` : "recently";
   const share = ((ctx.notional / ctx.equity) * 100).toFixed(1);
-  const gap = c.gapPct == null ? "the move since the last close is unknown" : `the stock had moved ${c.gapPct >= 0 ? "+" : ""}${c.gapPct.toFixed(1)}% since the last close, so the news does not look priced in yet`;
+  const g = c.gapPct;
+  const gap =
+    g == null ? "the move since the last close is unknown"
+    : Math.abs(g) < 1.5 ? `the stock has barely moved (${g >= 0 ? "+" : ""}${g.toFixed(1)}%) since the last close, so the news does not look priced in`
+    : g >= 4 ? `the stock is already up ${g.toFixed(1)}% since the last close, so part of the news is priced in; the score was cut for that`
+    : g > 0 ? `the stock is up ${g.toFixed(1)}% since the last close, so the news may be partly priced in`
+    : `the stock is down ${Math.abs(g).toFixed(1)}% since the last close, which is a mild warning; the score was cut for that`;
   return [
     `Buying ${c.ticker}${c.company ? ` (${c.company})` : ""} because ${c.sourceName} reported on ${pub}: “${c.quote}”`,
     `We read this as ${EVENT_LABEL[c.eventType] ?? c.eventType}, a positive event for the stock.`,

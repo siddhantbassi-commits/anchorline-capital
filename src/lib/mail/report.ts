@@ -100,9 +100,14 @@ export function renderReport(d: ReportData, now: Date, appUrl: string): { subjec
     p("A quiet day is a deliberate choice: a trade without a good, checkable reason is worse than no trade.");
   } else {
     for (const t of d.planned) {
-      p(String(t.reason).replace(/\s+/g, " "), `${esc(String(t.reason).replace(/Source link: \S+.*$/, "")).replace(/\s+/g, " ")} <a href="${esc(String(t.news_url))}" style="color:#8a6d2f">Read the news</a>`);
-      T.push(`   Link: ${t.news_url}`);
+      const who = `${t.ticker}${t.company ? ` (${t.company})` : ""}`;
+      const sizeTxt = `${n(t.qty)} shares, about ${usd(n(t.planned_notional))}`;
+      const why = `${String(t.quote ?? t.news_title ?? "").replace(/\s+/g, " ").slice(0, 220)}`;
+      const tail = `Reported by ${t.source_name ?? "the news feed"}. Sell by ${String(t.exit_by).slice(0, 10)}, stop ${money(t.stop_price)}, target ${money(t.target_price)}. Score ${n(t.score).toFixed(2)}.`;
+      T.push(` - BUY ${who}: ${sizeTxt}.`, `     Why: \u201C${why}\u201D`, `     ${tail}`, `     News: ${t.news_url}`);
+      H.push(`<div style="margin:8px 0 8px 12px;font:14px/1.5 Arial;color:#1c2333"><b>BUY ${esc(who)}</b>: ${esc(sizeTxt)}.<br><i>Why:</i> \u201C${esc(why)}\u201D<br><span style="color:#5a6478">${esc(tail)}</span><br><a href="${esc(String(t.news_url))}" style="color:#8a6d2f">Read the news</a></div>`);
     }
+    p("Each trade's full written reason, score breakdown and link check are on the dashboard.");
   }
 
   h("Since the last report");
