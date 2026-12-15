@@ -10,10 +10,10 @@ export const EVENT_PRIORS: Record<string, number> = {
   buyback: 0.52,
   analyst_upgrade: 0.48,
   insider_buying: 0.5,
-  product_launch: 0.42,
-  partnership: 0.42,
+  product_launch: 0.36,
+  partnership: 0.34,
   dividend_increase: 0.45,
-  index_inclusion: 0.5,
+  index_inclusion: 0.3,
   other_positive: 0.3,
 };
 

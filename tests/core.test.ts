@@ -180,3 +180,28 @@ describe("paper-only guard", () => {
     expect(() => assertPaperBase("not a url")).toThrow();
   });
 });
+
+import { isJunk, nameMatches } from "@/lib/news/text";
+import { verifyUrl } from "@/lib/news/verify";
+
+describe("quality gates", () => {
+  it("drops opinion pieces and listicles", () => {
+    for (const t of ["Johnson & Johnson (JNJ) Just Raised Its Long-Term Outlook. Is It a 5-Year Buy?", "Better Dividend Stock: CVS vs. Becton Dickinson", "Should you buy Nvidia now?", "Stock Market Today: Dow slips"]) expect(isJunk(t)).toBe(true);
+    expect(isJunk("Acme raises full-year revenue guidance to $1.2B")).toBe(false);
+  });
+  it("does not pin news on the wrong company", () => {
+    expect(nameMatches("Apple Inc. Common Stock", "AAPL", "Apple unveils new iPad")).toBe(true);
+    expect(nameMatches("Johnson & Johnson Common Stock", "JNJ", "Johnson & Johnson (JNJ) raises outlook")).toBe(true);
+    expect(nameMatches("Antero Resources Corporation", "AR", "Anthropic added to NYSE MANGoS+ Index")).toBe(false);
+  });
+  it("only accepts a link whose page really is the story", async () => {
+    const page = (title: string, body = "") => async () => new Response(`<html><head><title>${title}</title></head><body>${body}</body></html>`, { status: 200, headers: { "content-type": "text/html" } });
+    const head = "Fluence Energy Selected for Major European Grid-Forming Installations";
+    expect((await verifyUrl("https://example.com/news/fluence-selected", head, "FLNC", page(head))).ok).toBe(true);
+    expect((await verifyUrl("https://example.com/news/other", head, "FLNC", page("Germany's grid overhaul unlocks a battery", "Fluence Energy Selected for Major European")))).toHaveProperty("ok");
+    expect((await verifyUrl("https://example.com/news/other", head, "FLNC", page("Germany grid overhaul unlocks a 4 gigawatt-hour battery", "something else entirely"))).ok).toBe(false);
+    expect((await verifyUrl("https://www.moomoo.com/stock/CRM-US?chain_id=x", "Canaccord Cuts Salesforce Price Target", "CRM", page("Salesforce stock quote"))).ok).toBe(false);
+    expect((await verifyUrl("https://www.businesswire.com/newsroom/industry/professional-services/asset-management", "TVG Wealth Group Joins Ameriprise Financial", "AMP", page("Asset management news"))).ok).toBe(false);
+    expect((await verifyUrl("https://example.com/gone", head, "FLNC", async () => new Response("nope", { status: 404 }))).ok).toBe(false);
+  });
+});

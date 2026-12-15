@@ -3,6 +3,7 @@ import { ageHours } from "../ai/events";
 import { getEnv } from "../env";
 import type { Broker } from "../exec/broker";
 import { verifyUrl } from "../news/verify";
+import { nameMatches } from "../news/text";
 import { audit, currentConditions, iso, n } from "../store";
 import { addTradingDays, fmtIst, fmtNy, isTradingDay, nextTradingDay, nyDate, nyParts, tradingDaysBetween } from "../time";
 import type { Conditions } from "./conditions";
@@ -139,10 +140,10 @@ export function buildReason(c: CandidateRow, ctx: { qty: number; notional: numbe
  * Decides what to buy at the next open, and records every candidate with the reason it was taken or left. Idempotent per session.
  * Nothing is sent to the broker here.
  */
-export async function buildPlan(q: Queryable, broker: Broker, now: Date, opts: { force?: boolean; tradeDate?: string } = {}): Promise<PlanOutcome> {
+export async function buildPlan(q: Queryable, broker: Broker, now: Date, opts: { force?: boolean; tradeDate?: string; append?: boolean } = {}): Promise<PlanOutcome> {
   const tradeDate = opts.tradeDate ?? sessionFor(now);
   const prior = await q.query<Row>("select id, status, summary, quiet from anchor.plans where trade_date = $1", [tradeDate]);
-  if (prior[0] && !opts.force) return { tradeDate, planId: n(prior[0].id), existing: true, chosen: 0, quiet: Boolean(prior[0].quiet), summary: String(prior[0].summary ?? "") };
+  if (prior[0] && !opts.force && !opts.append) return { tradeDate, planId: n(prior[0].id), existing: true, chosen: 0, quiet: Boolean(prior[0].quiet), summary: String(prior[0].summary ?? "") };
 
   const cond = await currentConditions(q, now);
   const c: Conditions = cond.params;
@@ -178,10 +179,12 @@ export async function buildPlan(q: Queryable, broker: Broker, now: Date, opts: {
 
   const sessionsLeft = Math.max(1, tradingDaysBetween(tradeDate, PACE_DEADLINE) + 1);
   const { min: minScore, note: paceNote } = effectiveMinScore(c.minScore, doneTrades + openCount, TARGET_TRADES, sessionsLeft);
-  const slots = Math.max(0, Math.min(c.maxNewTradesPerDay, c.maxOpenPositions - openCount));
+  // Later passes in the same session add to today's plan; trades already made today use up part of the daily allowance.
+  const todays = opts.append && prior[0] ? n((await q.query<{ c: number }>("select count(*)::int as c from anchor.trades where plan_id = $1 and status not in ('cancelled','failed')", [prior[0].id]))[0]?.c) : 0;
+  const slots = Math.max(0, Math.min(c.maxNewTradesPerDay - todays, c.maxOpenPositions - openCount));
 
   const avgVol = tickers.length ? await broker.avgDollarVolume(tickers).catch(() => ({} as Record<string, number>)) : {};
-  const port: PortfolioState = { equity: account.equity, cash: account.cash, positions: positions.map((p) => ({ ticker: p.symbol.toUpperCase(), qty: p.qty, marketValue: p.marketValue })), newTradesToday: 0 };
+  const port: PortfolioState = { equity: account.equity, cash: account.cash, positions: positions.map((p) => ({ ticker: p.symbol.toUpperCase(), qty: p.qty, marketValue: p.marketValue })), newTradesToday: todays };
 
   const ranked = [...cands].sort((a, b) => b.score - a.score);
   const chosen: { c: CandidateRow; qty: number; notional: number; stop: number; target: number; exitBy: string; verify: string }[] = [];
@@ -216,6 +219,10 @@ export async function buildPlan(q: Queryable, broker: Broker, now: Date, opts: {
       continue;
     }
     const asset = await broker.asset(x.ticker).catch(() => null);
+    if (asset && asset.name && !nameMatches(asset.name, x.ticker, `${x.title} ${x.company ?? ""}`)) {
+      why(`The headline does not appear to be about ${x.ticker} (${asset.name}); the ticker may be wrong.`);
+      continue;
+    }
     const sz = sizeEntry(port, { ticker: x.ticker, price: x.price ?? 0, sector: x.sector, avgDollarVolume: avgVol[x.ticker] ?? null, tradable: !!asset && asset.tradable && asset.status === "active", sizeMultiplier: 0.8 + Math.min(0.6, Math.max(0, x.score - minScore)) }, c);
     if (!sz.ok) {
       why(sz.blocks.join(" "));
@@ -239,6 +246,26 @@ export async function buildPlan(q: Queryable, broker: Broker, now: Date, opts: {
     const ex = port.positions.find((p) => p.ticker === x.ticker.toUpperCase());
     if (ex) ex.marketValue += sz.notional;
     else port.positions.push({ ticker: x.ticker.toUpperCase(), qty: sz.qty, marketValue: sz.notional });
+  }
+
+  const insertTrades = async (planId: number): Promise<void> => {
+    for (const x of chosen) {
+      const reason = buildReason(x.c, { qty: x.qty, notional: x.notional, equity: account.equity, exitBy: x.exitBy, stop: x.stop, target: x.target, verifyNote: x.verify, now });
+      await q.query(
+        `insert into anchor.trades (ticker, plan_id, event_id, news_id, source_id, status, qty, planned_notional, ref_price, reason, conviction, score, stop_price, target_price, exit_by, conditions_version, company, event_type, news_url, news_title, quote)
+         values ($1,$2,$3,$4,$5,'planned',$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+        [x.c.ticker, planId, x.c.eventId, x.c.newsId, x.c.sourceId, x.qty, x.notional, x.c.price, reason, x.c.confidence, x.c.score, x.stop, x.target, x.exitBy, cond.version, x.c.company, x.c.eventType, x.c.url, x.c.title, x.c.quote],
+      );
+    }
+  };
+  if (opts.append && prior[0]) {
+    const pid = n(prior[0].id);
+    if (chosen.length === 0) return { tradeDate, planId: pid, existing: true, chosen: 0, quiet: Boolean(prior[0].quiet), summary: "No additional trade passed every test in this pass." };
+    await insertTrades(pid);
+    const extra = chosen.map((x) => ({ ticker: x.c.ticker, score: x.c.score, qty: x.qty, notional: x.notional }));
+    await q.query("update anchor.plans set chosen = chosen || $2::jsonb, quiet = false, quiet_reason = null, status = case when status = 'quiet' then 'planned' else status end, summary = coalesce(summary, '') || $3 where id = $1", [pid, JSON.stringify(extra), ` Added during the session: ${chosen.map((x) => x.c.ticker).join(", ")}.`]);
+    await audit(q, "plan", `Added ${chosen.length} trade(s) during the session: ${chosen.map((x) => x.c.ticker).join(", ")}`, { tradeDate });
+    return { tradeDate, planId: pid, existing: true, chosen: chosen.length, quiet: false, summary: `Added ${chosen.map((x) => x.c.ticker).join(", ")}` };
   }
 
   const quiet = chosen.length === 0;
@@ -271,14 +298,7 @@ export async function buildPlan(q: Queryable, broker: Broker, now: Date, opts: {
   );
   const planId = n(planRows[0].id);
   if (opts.force) await q.query("delete from anchor.trades where plan_id = $1 and status = 'planned'", [planId]);
-  for (const x of chosen) {
-    const reason = buildReason(x.c, { qty: x.qty, notional: x.notional, equity: account.equity, exitBy: x.exitBy, stop: x.stop, target: x.target, verifyNote: x.verify, now });
-    await q.query(
-      `insert into anchor.trades (ticker, plan_id, event_id, news_id, source_id, status, qty, planned_notional, ref_price, reason, conviction, score, stop_price, target_price, exit_by, conditions_version, company, event_type, news_url, news_title, quote)
-       values ($1,$2,$3,$4,$5,'planned',$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
-      [x.c.ticker, planId, x.c.eventId, x.c.newsId, x.c.sourceId, x.qty, x.notional, x.c.price, reason, x.c.confidence, x.c.score, x.stop, x.target, x.exitBy, cond.version, x.c.company, x.c.eventType, x.c.url, x.c.title, x.c.quote],
-    );
-  }
+  await insertTrades(planId);
   await audit(q, "plan", summary, { tradeDate, minScore, slots, paceNote, candidates: cands.length });
   return { tradeDate, planId, existing: false, chosen: chosen.length, quiet, summary };
 }

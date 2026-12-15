@@ -21,7 +21,7 @@ beforeEach(async () => {
   db = await createMigratedPglite();
   await seed(db);
   broker = new FakeBroker();
-  vi.stubGlobal("fetch", vi.fn(async () => new Response("<html><title>article</title> ACME BOLT CORE wins a contract, raises full year outlook, guidance raise, acme corp bolt corp</html>", { status: 200, headers: { "content-type": "text/html" } })));
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("<html><head><title>ACME raises full year outlook | BOLT wins contract | RUN raises outlook | DEAD raises outlook</title></head><body>ACME BOLT CORE wins a contract, raises full year outlook, guidance raise, acme corp bolt corp</body></html>", { status: 200, headers: { "content-type": "text/html" } })));
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -112,5 +112,22 @@ describe("plan, execute, reconcile, exit, learn", () => {
     const rep = await executePlan(db, broker, new Date("2026-12-15T14:40:00Z"));
     expect(rep.placed).toBe(0);
     expect((await tradesByStatus(db, ["failed"])).length).toBe(1);
+  });
+  it("a later pass adds fresh news to today's plan and buys it, within the daily allowance", async () => {
+    broker.setPrice("ACME", 50, 49.8);
+    broker.setPrice("BOLT", 80, 79.5);
+    await addNews("ACME", "ACME raises full year outlook", "ACME raises full year outlook above prior guidance");
+    await buildPlan(db, broker, new Date("2026-12-15T13:00:00Z"));
+    await executePlan(db, broker, new Date("2026-12-15T14:40:00Z"));
+    await addNews("BOLT", "BOLT wins contract", "BOLT wins a $2 billion contract with the Navy", "contract_win", 0.5);
+    const r = await buildPlan(db, broker, new Date("2026-12-15T15:45:00Z"), { tradeDate: "2026-12-15", append: true });
+    expect(r.chosen).toBe(1);
+    expect((await db.query("select 1 from anchor.plans")).length).toBe(1);
+    const ex = await executePlan(db, broker, new Date("2026-12-15T15:50:00Z"));
+    expect(ex.placed).toBe(1);
+    expect(broker.orders.filter((o) => o.side === "buy").length).toBe(2);
+    // Running the same pass again finds nothing new and buys nothing twice.
+    const again = await buildPlan(db, broker, new Date("2026-12-15T16:20:00Z"), { tradeDate: "2026-12-15", append: true });
+    expect(again.chosen).toBe(0);
   });
 });

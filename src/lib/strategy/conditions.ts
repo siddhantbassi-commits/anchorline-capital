@@ -35,10 +35,10 @@ export type Conditions = z.infer<typeof Conditions>;
 
 export const INITIAL_CONDITIONS: Conditions = {
   maxPositionPct: 10,
-  entryPositionPct: 5,
+  entryPositionPct: 4.5,
   maxHoldTradingDays: 3,
   cashReservePct: 15,
-  maxOpenPositions: 12,
+  maxOpenPositions: 14,
   maxNewTradesPerDay: 8,
   minScore: 0.3,
   tradingEnabled: true,

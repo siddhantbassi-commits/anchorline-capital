@@ -34,6 +34,8 @@ Rules you must follow:
 - "ticker" must be one of the tickers listed for that item, or null.
 - "quote" must be copied word for word from the item's title or summary (at most 200 characters) and must show the event. Use null if no sentence shows it.
 - event_type must be exactly one of: ${EVENT_TYPES.join(", ")}. Use "negative" for bad news and "none" when there is no clear company-specific event (opinion pieces, "should you buy" articles, price-chart commentary, generic market news, conference or event announcements, law-firm notices).
+- Opinion and analysis pieces ("Is X a buy?", "Should you buy", comparisons, "here's why", price predictions, market wrap-ups) are NOT news events: use "none". Recycled or old news that the headline presents as already known is "none". Small, routine or immaterial items (an adviser joining a firm, a minor reseller deal, a conference appearance) get magnitude of at most 0.2.
+- index_inclusion applies ONLY to additions to a major index (S&P 500, S&P MidCap 400, Nasdaq-100, Dow Jones Industrial Average, Russell 1000 or 2000 reconstitution, MSCI country indexes). Additions to niche, thematic or fund-provider indexes are "none". A partnership or product launch is only an event if it is large for this company (a named major customer, a dollar figure, a new core product); otherwise "none".
 - direction is "up" only when the news is clearly good for that company's stock, "down" when clearly bad, otherwise "none".
 - magnitude is 0 to 1: how large the news is for this company (0.2 small, 0.5 meaningful, 0.8 major).
 - confidence is 0 to 1: how sure you are that the event is real, new and stated in the text (not a rehash or a prediction).

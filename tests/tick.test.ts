@@ -16,7 +16,7 @@ beforeEach(async () => {
   await seed(db);
   broker = new FakeBroker();
   broker.setPrice("ACME", 50, 49.8);
-  vi.stubGlobal("fetch", vi.fn(async () => new Response("<rss><channel></channel></rss> ACME acme raises full year outlook above prior guidance", { status: 200, headers: { "content-type": "text/html" } })));
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("<rss><channel></channel></rss><html><head><title>ACME raises full year outlook</title></head> ACME acme raises full year outlook above prior guidance</html>", { status: 200, headers: { "content-type": "text/html" } })));
   const nw = await db.query<{ id: number }>("insert into anchor.news_items (source_id, url, title, summary, published_at, tickers, content_hash, processed) values ('alpaca_news','https://example.com/a','ACME raises full year outlook','ACME raises full year outlook above prior guidance', now() - interval '3 hours', '{ACME}', 'h1', true) returning id");
   await db.query("insert into anchor.events (news_id, ticker, company, sector, event_type, direction, magnitude, confidence, quote, model, rules_agree) values ($1,'ACME','Acme Corp','technology','guidance_raise','up',0.8,0.9,'ACME raises full year outlook above prior guidance','t',true)", [nw[0].id]);
 });

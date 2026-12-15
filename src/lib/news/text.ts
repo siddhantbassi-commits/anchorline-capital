@@ -81,5 +81,15 @@ export function extractTickers(text: string): string[] {
 }
 
 /** Law-firm solicitations, promotions and other noise that is never a trading catalyst. */
-const JUNK = /(investigation (?:notice|announced)|investor(?:s)? (?:alert|notice)|class action|securities (?:fraud|class)|shareholder(?:s)? (?:alert|rights|notice)|law firm|lawsuit|pomerantz|rosen law|faruqi|bragar|levi & korsinsky|kessler topaz|schall|investigat(?:es|ing) (?:on behalf|claims)|sponsored|advertis|webinar|conference call (?:to|scheduled)|to host|will host|to present at|participat(?:e|ion) in .{0,30}conference|announces? (?:date|timing) of|to report .{0,40}results on|top lawyer|super lawyers|loan|mortgage rates|horoscope|giveaway|prediction market)/i;
+const JUNK = /(investigation (?:notice|announced)|investor(?:s)? (?:alert|notice)|class action|securities (?:fraud|class)|shareholder(?:s)? (?:alert|rights|notice)|law firm|lawsuit|pomerantz|rosen law|faruqi|bragar|levi & korsinsky|kessler topaz|schall|investigat(?:es|ing) (?:on behalf|claims)|sponsored|advertis|webinar|conference call (?:to|scheduled)|to host|will host|to present at|participat(?:e|ion) in .{0,30}conference|announces? (?:date|timing) of|to report .{0,40}results on|top lawyer|super lawyers|loan|mortgage rates|horoscope|giveaway|prediction market|is it a [\w -]{0,14}(?:buy|sell|good)|should you (?:buy|sell|invest)|a buy (?:now|today)|buy, sell|better (?:buy|dividend|stock)|\bvs\.? |which (?:stock|dividend)|how much|could be worth|here's (?:why|what)|what to know|stock market today|etf (?:flows|report)|price prediction|forecast for 20\d\d|top \d+ (?:stocks|picks)|\d+ stocks? to)/i;
 export const isJunk = (title: string): boolean => JUNK.test(title);
+
+const NAME_STOP = new Set("inc corp corporation company co ltd plc holdings holding group common stock class ordinary shares share the and of de sa nv ag lp trust etf adr new international limited".split(" "));
+/** Does the headline plausibly talk about the company behind this ticker? Stops a model or a feed from pinning news on the wrong symbol. */
+export function nameMatches(assetName: string, ticker: string, text: string): boolean {
+  const t = ticker.toUpperCase().replace(/[^A-Z]/g, "\\$&");
+  if (new RegExp(`(?:\\(|\\$|:\\s*)${t}(?![A-Za-z0-9])`).test(text)) return true;
+  const lower = text.toLowerCase();
+  const tokens = assetName.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter((w) => w.length >= 3 && !NAME_STOP.has(w));
+  return tokens.some((w) => new RegExp(`(?<![a-z0-9])${w}`).test(lower));
+}

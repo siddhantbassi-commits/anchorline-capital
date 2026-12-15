@@ -94,8 +94,26 @@ export async function runTick(q: Queryable, broker: Broker | null, now = new Dat
       });
     }
 
-    // Orders at the open
-    if (inWindow && minute >= M(9, 35) && minute < M(10, 45)) await step("execute", async () => await executePlan(q, broker, now));
+    // Later passes in the same session: fresh news during the morning can still be acted on, up to the daily allowance.
+    if (inWindow && minute >= M(10, 30) && minute < M(13, 0) && !(only && only !== "intraday")) {
+      const slot = `${today}-${p.hh}-${p.mm >= 30 ? 30 : 0}`;
+      await step("intraday", async () => {
+        const base = (await q.query<Row>("select 1 from anchor.plans where trade_date = $1", [today]))[0];
+        if (!base) return "no base plan";
+        if (!(await claimJob(q, "intraday", slot))) return "already done";
+        try {
+          const r = await buildPlan(q, broker, now, { tradeDate: today, append: true });
+          await finishJob(q, "intraday", slot, true, r);
+          return r;
+        } catch (e) {
+          await releaseJob(q, "intraday", slot);
+          throw e;
+        }
+      });
+    }
+
+    // Orders at the open, and for anything added later in the morning
+    if (inWindow && minute >= M(9, 35) && minute < M(13, 5)) await step("execute", async () => await executePlan(q, broker, now));
 
     // Anything submitted or closing is reconciled whenever it exists, market open or not.
     const live = await tradesByStatus(q, ["submitted", "open", "closing"]);
