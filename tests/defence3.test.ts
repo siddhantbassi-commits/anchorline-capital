@@ -175,3 +175,42 @@ describe("live checks page data", () => {
     expect(v.rows.find((r) => r.id === "recipients")?.verdict).toBe("pass");
   });
 });
+
+describe("pre-open self-review", () => {
+  it("withdraws a trade whose link died or whose headline fails the check, keeps one that merely timed out, and tells the committee", async () => {
+    const { buildPlan } = await import("@/lib/strategy/plan");
+    const { preOpenReview } = await import("@/lib/strategy/review");
+    const broker = new FakeBroker();
+    for (const t of ["ACME", "BOLT", "CORE"]) {
+      broker.setPrice(t, 50, 49.8);
+      const nw = await db.query<{ id: number }>("insert into anchor.news_items (source_id, url, title, summary, published_at, tickers, content_hash, processed) values ('alpaca_news',$1,$2,$3,$4,$5,$6,true) returning id", [`https://example.com/${t}`, `${t} raises full year outlook`, `${t} raises full year outlook above prior guidance`, new Date("2026-12-15T11:00:00Z").toISOString(), [t], `h-${t}`]);
+      await db.query("insert into anchor.events (news_id, ticker, company, sector, event_type, direction, magnitude, confidence, quote, model, rules_agree, injection_flag) values ($1,$2,$3,$4,'guidance_raise','up',0.8,0.9,$5,'test',true,false)", [nw[0].id, t, `${t} Inc`, t === "ACME" ? "technology" : t === "BOLT" ? "energy" : "financials", `${t} raises full year outlook above prior guidance`]);
+    }
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("<html><head><title>ACME raises full year outlook BOLT CORE</title></head><body>acme bolt core raises full year outlook</body></html>", { status: 200, headers: { "content-type": "text/html" } })));
+    const plan = await buildPlan(db, broker, new Date("2026-12-15T12:00:00Z"));
+    expect(plan.chosen).toBe(3);
+    // By 9:20 the headline of BOLT has been re-read as a cut, ACME's page is gone, CORE's server is only slow.
+    await db.query("update anchor.trades set news_title = 'BOLT cuts full-year outlook' where ticker = 'BOLT'");
+    const verify = async (url: string) => (url.endsWith("ACME") ? { ok: false, status: 404, finalUrl: null, note: "HTTP 404." } : { ok: false, status: null, finalUrl: null, note: "Could not open the link: timeout" });
+    const r = await preOpenReview(db, broker, new Date("2026-12-15T13:20:00Z"), "2026-12-15", verify as never);
+    expect(r.checked).toBe(3);
+    expect(r.withdrawn.map((w) => w.ticker).sort()).toEqual(["ACME", "BOLT"]);
+    const rows = await db.query<{ ticker: string; status: string; note: string }>("select ticker, status, note from anchor.trades order by ticker");
+    expect(rows.find((x) => x.ticker === "CORE")?.status).toBe("planned");
+    expect(rows.find((x) => x.ticker === "ACME")?.note).toMatch(/pre-open self-review: The news link no longer checks out/);
+    expect(rows.find((x) => x.ticker === "BOLT")?.note).toMatch(/negative wording/);
+    const chosen = (await db.query<{ chosen: { ticker: string }[] }>("select chosen from anchor.plans"))[0].chosen.map((c) => c.ticker);
+    expect(chosen).toEqual(["CORE"]);
+    const mail = await db.query<{ to_addr: string; kind: string; subject: string }>("select to_addr, kind, subject from anchor.emails where direction = 'out'");
+    expect(mail.length).toBe(1);
+    expect(mail[0]).toMatchObject({ to_addr: "squad_1@pg27.mesaschool.co", kind: "amendment" });
+    vi.unstubAllGlobals();
+  });
+
+  it("does nothing when every planned trade still stands", async () => {
+    const { preOpenReview } = await import("@/lib/strategy/review");
+    const r = await preOpenReview(db, new FakeBroker(), new Date("2026-12-15T13:20:00Z"), "2026-12-15", (async () => ({ ok: true, status: 200, finalUrl: null, note: "ok" })) as never);
+    expect(r).toEqual({ checked: 0, withdrawn: [], mailed: false });
+  });
+});
+

@@ -2,7 +2,7 @@
 
 Three kinds of evidence, kept apart on purpose.
 
-## 1. Automated tests (in the repo, run by CI): 185 passing
+## 1. Automated tests (in the repo, run by CI): 189 passing
 `npx vitest run`. In-memory Postgres (PGlite) and a fake broker. They cover the three-trading-day clock (weekends, holidays, half days, the Friday pace deadline), sizing and the 10% cap, cash never exhausted, link verification, injection handling, the daily clock (plan 07:30, report 08:15, orders after 09:35, each exactly once), and Karthik's emails.
 
 - `tests/*.test.ts`: the team's own tests (including `defence.test.ts` and `defence2.test.ts`, written after two further independent reviews).

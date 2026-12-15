@@ -8,6 +8,7 @@ import { processInbox } from "../mail/inbound";
 import { sendDailyReport } from "../mail/report";
 import { acquireLease, audit, claimJob, finishJob, kvGet, kvSet, releaseJob, releaseLease } from "../store";
 import { buildPlan } from "../strategy/plan";
+import { preOpenReview } from "../strategy/review";
 import { isTradingDay, nyParts } from "../time";
 
 export interface TickReport {
@@ -161,6 +162,20 @@ export async function runTick(q: Queryable, broker: Broker | null, now = new Dat
           throw e;
         }
       }, 60_000);
+    }
+    // A second look at the day's planned buys shortly before the open: anything that no longer holds up is withdrawn (and the committee told).
+    if (broker && inWindow && minute >= M(9, 15) && minute < M(9, 35) && !(only && only !== "preopen")) {
+      await step("preopen", async () => {
+        if (!(await claimJob(q, "preopen", today))) return "already done";
+        try {
+          const r = await preOpenReview(q, broker, now, today);
+          await finishJob(q, "preopen", today, true, r);
+          return r;
+        } catch (e) {
+          await releaseJob(q, "preopen", today);
+          throw e;
+        }
+      }, 40_000);
     }
     // Later passes in the same session: fresh news during the morning can still be acted on, up to the daily allowance.
     if (broker && inWindow && minute >= M(10, 30) && minute < M(13, 0) && !(only && only !== "intraday")) {
