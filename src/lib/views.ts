@@ -242,14 +242,31 @@ export function marketInfo(now: Date): MarketInfo {
   return { session: c.session, tradingDay: c.tradingDay, nyTime: fmtNy(now), istTime: fmtIst(now), minutesToChange: c.minutes, nextOpenIso: c.nextOpenUtc.toISOString(), label };
 }
 
-let liveCache: { q: Queryable; at: number; value: LiveState } | null = null;
+let liveCache: { q: Queryable; at: number; value: LiveState; refreshing: boolean } | null = null;
 
-/** Many open tabs must not each call the broker: the live state is shared for a few seconds. (A caller that passes its own clock, such as a test, always gets a fresh read.) */
+/**
+ * Many open tabs must not each wait for the broker. A recent answer (under a minute old) is served at once and refreshed in
+ * the background when it is older than 8 seconds; only the very first visit waits. (A caller that passes its own clock, such
+ * as a test, always gets a fresh read.)
+ */
 export async function getLive(q: Queryable, now?: Date): Promise<LiveState> {
   if (now) return computeLive(q, now);
-  if (liveCache && liveCache.q === q && Date.now() - liveCache.at < 8_000) return liveCache.value;
+  const c = liveCache;
+  if (c && c.q === q) {
+    const age = Date.now() - c.at;
+    if (age < 8_000) return c.value;
+    if (age < 60_000) {
+      if (!c.refreshing) {
+        c.refreshing = true;
+        void computeLive(q, new Date())
+          .then((value) => { liveCache = { q, at: Date.now(), value, refreshing: false }; })
+          .catch(() => { c.refreshing = false; });
+      }
+      return c.value;
+    }
+  }
   const value = await computeLive(q, new Date());
-  liveCache = { q, at: Date.now(), value };
+  liveCache = { q, at: Date.now(), value, refreshing: false };
   return value;
 }
 

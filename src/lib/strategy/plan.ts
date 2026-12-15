@@ -118,9 +118,27 @@ export async function loadCandidates(q: Queryable, now: Date): Promise<Candidate
       gapPct: null,
       price: null,
       parts: { ...sc.parts, alpha: n(r.alpha), beta: n(r.beta), rulesAgree: r.rules_agree ? 1 : 0, injection: inj ? 1 : 0 },
-      skip: sc.skip,
+      skip: sc.skip ?? headlineConflict(String(r.title), String(r.event_type)),
     };
   });
+}
+
+/**
+ * Code-side cross-check of the model's reading against the plain headline. Returns the reason the item must not be traded
+ * when the written reason would contradict the headline, otherwise null.
+ */
+export function headlineConflict(title: string, eventType: string): string | null {
+  const t = title.replace(/\s+/g, " ");
+  if (eventType === "guidance_raise" && /\b(?:reaffirm|reiterat|maintain|re-affirm|confirm)s?\b.{0,40}\b(?:guidance|outlook|forecast)/i.test(t) && !/\b(?:rais|lift|boost|increas|hik)\w*\b.{0,30}\b(?:guidance|outlook|forecast)/i.test(t)) {
+    return "The headline reaffirms guidance; it does not raise it, so it is not a positive surprise.";
+  }
+  if (eventType === "acquisition_target" && /\b(?:to (?:acquire|buy|purchase)|acquires|agrees? to (?:buy|acquire|purchase)|completes? (?:the )?acquisition of|bids? for)\b/i.test(t) && !/\b(?:to be (?:acquired|bought)|takeover offer for|buyout of)\b/i.test(t)) {
+    return "The company named is the buyer in the deal, not the target; a buyer's stock has no reliable lift from announcing a purchase.";
+  }
+  if (/\b(?:stock futures|futures (?:rise|fall|jump|slip|edge|drop|climb)|wall street)\b/i.test(t) && /\b(?:dow|s&p|nasdaq|bitcoin|inflation)\b/i.test(t)) {
+    return "The item is a market roundup covering many stories, not an event about this company.";
+  }
+  return null;
 }
 
 export function buildReason(c: CandidateRow, ctx: { qty: number; notional: number; equity: number; exitBy: string; stop: number; target: number; verifyNote: string; now: Date }): string {

@@ -131,3 +131,18 @@ describe("plan, execute, reconcile, exit, learn", () => {
     expect(again.chosen).toBe(0);
   });
 });
+
+import { headlineConflict } from "@/lib/strategy/plan";
+describe("headline versus reading cross-check", () => {
+  it("refuses readings that the plain headline contradicts", () => {
+    expect(headlineConflict("Pfizer Reaffirms Full-Year 2026 Guidance and Provides Full-Year 2027 Guidance", "guidance_raise")).toMatch(/reaffirms/);
+    expect(headlineConflict("AstraZeneca to Acquire Rhythm Pharmaceuticals for Up to $11.2 Billion", "acquisition_target")).toMatch(/buyer/);
+    expect(headlineConflict("US Stock Futures Rise After Oracle Earnings Beat as Investors Await Inflation Data and Bitcoin Falls: Dow Jones, S&P, Nasdaq", "earnings_beat")).toMatch(/roundup/);
+  });
+  it("lets genuine ones through", () => {
+    expect(headlineConflict("Acme Raises Full-Year Guidance", "guidance_raise")).toBeNull();
+    expect(headlineConflict("Rhythm Pharmaceuticals to be acquired by AstraZeneca for $11.2 billion", "acquisition_target")).toBeNull();
+    expect(headlineConflict("Cummins Approves $3 Billion Share Repurchase Program", "buyback")).toBeNull();
+    expect(headlineConflict("Pfizer raises full-year guidance and reaffirms dividend", "guidance_raise")).toBeNull();
+  });
+});
