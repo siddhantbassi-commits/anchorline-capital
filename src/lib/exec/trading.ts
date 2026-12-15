@@ -101,8 +101,15 @@ export async function executePlan(q: Queryable, broker: Broker, now: Date): Prom
       await fail("New buying was paused by the conditions before the open.");
       continue;
     }
+    // A data hiccup in the first minutes after the open must not cancel a good trade for the day: wait and try again next minute.
+    const earlyMinutes = nyParts(now).hh * 60 + nyParts(now).mm;
+    const early = earlyMinutes < 9 * 60 + 55;
+    const retry = (why: string): void => {
+      rep.skipped.push({ ticker: t.ticker, why: `${why} Will try again next minute.` });
+    };
     const s = snaps[t.ticker];
     if (!s?.price) {
+      if (early) { retry("No live price yet."); continue; }
       await fail("No live price at the open.");
       continue;
     }
@@ -116,8 +123,11 @@ export async function executePlan(q: Queryable, broker: Broker, now: Date): Prom
       continue;
     }
     const row = r as Row;
-    const asset = await broker.asset(t.ticker).catch(() => null);
-    const sz = sizeEntry(port, { ticker: t.ticker, price: s.price, sector: null, avgDollarVolume: vols[t.ticker] ?? n(row.planned_notional) * 1000, tradable: !!asset?.tradable, sizeMultiplier: 1 }, c);
+    const assetInfo = await broker.asset(t.ticker).then((a) => ({ a, failed: false }), () => ({ a: null, failed: true }));
+    if (assetInfo.failed && early) { retry("The asset lookup failed."); continue; }
+    if (vols[t.ticker] == null && early) { retry("The recent trading volume could not be read yet."); continue; }
+    const asset = assetInfo.a;
+    const sz = sizeEntry(port, { ticker: t.ticker, price: s.price, sector: null, avgDollarVolume: vols[t.ticker] ?? 0, tradable: !!asset?.tradable, sizeMultiplier: 1 }, c);
     if (!sz.ok) {
       await fail(sz.blocks.join(" "));
       continue;

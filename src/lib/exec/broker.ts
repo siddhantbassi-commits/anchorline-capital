@@ -195,8 +195,9 @@ export class AlpacaBroker implements Broker {
   async avgDollarVolume(symbols: string[]): Promise<Record<string, number>> {
     const out: Record<string, number> = {};
     const start = new Date(Date.now() - 40 * 86400_000).toISOString().slice(0, 10);
-    for (let i = 0; i < symbols.length; i += 50) {
-      const chunk = symbols.slice(i, i + 50);
+    // 30 symbols x about 27 trading days stays under the 1000-bar page limit, so no symbol is silently cut off the end.
+    for (let i = 0; i < symbols.length; i += 30) {
+      const chunk = symbols.slice(i, i + 30);
       for (const feed of ["sip", "iex"]) {
         try {
           const j = await this.req<{ bars?: Record<string, { c: number; v: number }[]> }>("data", `/v2/stocks/bars?symbols=${encodeURIComponent(chunk.join(","))}&timeframe=1Day&start=${start}&limit=1000&adjustment=raw&feed=${feed}`);

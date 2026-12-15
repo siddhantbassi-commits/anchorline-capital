@@ -20,6 +20,7 @@ export interface ReportData {
   dayChange: number;
   closed: Row[];
   opened: Row[];
+  withdrawn: Row[];
   planned: Row[];
   quiet: boolean;
   quietReason: string | null;
@@ -60,6 +61,7 @@ export async function gatherReport(q: Queryable, broker: Broker | null, now: Dat
     tradeDate, equity, cash, totalPnl: equity - 100_000, totalPct: ((equity - 100_000) / 100_000) * 100, dayChange: equity - last,
     closed: await q.query<Row>("select * from anchor.trades where status = 'closed' and exit_at > $1 order by exit_at", [cursor]),
     opened: await q.query<Row>("select * from anchor.trades where status in ('open','closing') and entry_at > $1 order by entry_at", [cursor]),
+    withdrawn: await q.query<Row>("select ticker, company, status, note from anchor.trades where status in ('cancelled','failed') and updated_at > $1 and note is not null order by updated_at", [cursor]),
     planned: await q.query<Row>("select t.*, s.name as source_name from anchor.trades t left join anchor.sources s on s.id = t.source_id where t.status = 'planned' and t.plan_id = $1 order by t.score desc", [plan ? n(plan.id) : -1]),
     quiet: plan ? Boolean(plan.quiet) : true,
     quietReason: plan ? ((plan.quiet_reason as string) ?? null) : "No plan was produced for this session.",
@@ -112,6 +114,7 @@ export function renderReport(d: ReportData, now: Date, appUrl: string): { subjec
 
   h("Since the last report");
   if (d.closed.length === 0 && d.opened.length === 0) p("No trades were bought or sold since the last report.");
+  for (const t of d.withdrawn) li(`Not bought: ${t.ticker}${t.company ? ` (${t.company})` : ""}. ${String(t.note ?? "").slice(0, 300)}`);
   for (const t of d.opened) li(`Bought ${n(t.qty)} ${t.ticker} at ${money(t.entry_price)}; to be sold by ${String(t.exit_by).slice(0, 10)}.`);
   for (const t of d.closed) li(`Sold ${n(t.qty)} ${t.ticker} at ${money(t.exit_price)} (${String(t.exit_reason ?? "").replace(/_/g, " ")}): ${n(t.pnl) >= 0 ? "gain" : "loss"} of ${usd(Math.abs(n(t.pnl)), 2)} (${pct(n(t.return_pct))}). It was bought because: ${String(t.quote ?? t.news_title ?? "").slice(0, 160)}`);
   if (d.carried.length) {

@@ -5,7 +5,7 @@ import { currentConditions, iso, n, nn } from "./store";
 import { describeConditions } from "./strategy/conditions";
 import { TARGET_TRADES, PACE_DEADLINE } from "./strategy/plan";
 import { trustOf } from "./strategy/score";
-import { fmtIst, fmtNy, marketClock, nyDate, tradingDaysBetween } from "./time";
+import { fmtIst, fmtNy, isTradingDay, marketClock, nyDate, nyParts, tradingDaysBetween } from "./time";
 
 /**
  * Everything the dashboards show, read from our own records and (for live prices) from the broker.
@@ -442,6 +442,21 @@ export async function getHealth(q: Queryable): Promise<HealthView> {
   const lastTick = await kv("last_tick");
   if (lastTick && Date.now() - new Date(lastTick).getTime() > 10 * 60_000) alerts.push("The scheduler has not run for more than 10 minutes.");
   const ok = src.filter((s) => s.last_fetch_ok === true).length;
+  const lastIngest = await kv("last_ingest");
+  if (lastIngest && Date.now() - new Date(lastIngest).getTime() > 30 * 60_000) alerts.push("News ingestion has not completed for more than 30 minutes.");
+  if (src.length > 0 && ok === 0) alerts.push("None of the news sources answered on the last pass.");
+  const planErr = (await q.query<Row>("select value, updated_at from anchor.kv where key = 'plan_error'"))[0];
+  if (planErr && Date.now() - new Date(iso(planErr.updated_at) as string).getTime() < 3 * 3600_000) alerts.push("Today's plan could not be built yet; it is retried every minute.");
+  const failed = n((await q.query<{ c: number }>("select count(*)::int c from anchor.trades where status = 'failed' and updated_at > now() - interval '24 hours'"))[0]?.c);
+  if (failed > 0) alerts.push(`${failed} order${failed > 1 ? "s were" : " was"} refused by the broker in the last 24 hours; see the audit log.`);
+  const stuck = n((await q.query<{ c: number }>("select count(*)::int c from anchor.trades where status = 'submitted' and updated_at < now() - interval '15 minutes'"))[0]?.c);
+  if (stuck > 0) alerts.push(`${stuck} buy order${stuck > 1 ? "s have" : " has"} not filled for over 15 minutes.`);
+  const nowNy = nyParts(new Date());
+  const today = nyDate(new Date());
+  if (isTradingDay(today) && today >= getEnv().pilotStart && today <= getEnv().pilotEnd && nowNy.hh * 60 + nowNy.mm >= 8 * 60 + 45 && nowNy.hh < 20) {
+    const sent = (await q.query<Row>("select report_sent_at from anchor.plans where trade_date = $1", [today]))[0]?.report_sent_at;
+    if (!sent) alerts.push("Today's daily report has not been sent yet.");
+  }
   return { lastTickAt: lastTick, lastIngestAt: await kv("last_ingest"), lastReportAt: iso((await q.query<Row>("select max(report_sent_at) as t from anchor.plans"))[0]?.t), sourcesOk: ok, sourcesTotal: src.length, alerts };
 }
 
