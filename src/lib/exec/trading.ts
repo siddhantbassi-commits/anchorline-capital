@@ -70,6 +70,8 @@ export async function executePlan(q: Queryable, broker: Broker, now: Date): Prom
     return rep;
   }
   const today = nyDate(now);
+  // A trade planned for an earlier day that never reached the open is closed out, so it cannot hold a slot or block a ticker.
+  await q.query("update anchor.trades t set status = 'cancelled', note = 'The day of its plan passed without the order being sent; nothing was bought.', updated_at = now() from anchor.plans p where p.id = t.plan_id and t.status = 'planned' and p.trade_date < $1", [today]);
   const planned = await q.query<Row>("select t.* from anchor.trades t join anchor.plans p on p.id = t.plan_id where t.status = 'planned' and p.trade_date = $1 order by t.score desc nulls last, t.id", [today]);
   if (planned.length === 0) return rep;
   const cond = await currentConditions(q, now);
@@ -183,14 +185,20 @@ export async function executePlan(q: Queryable, broker: Broker, now: Date): Prom
   return rep;
 }
 
-/** The reason is written at 07:30 from the plan; once the order fills, the numbers that really happened are added so the text matches the broker's records. */
-async function noteFill(q: Queryable, tradeId: number, qty: number, price: number, stop: number, target: number): Promise<void> {
-  const r = (await q.query<Row>("select reason from anchor.trades where id = $1", [tradeId]))[0];
+/**
+ * The reason is written at 07:30 from the plan. Once the order fills, the sentence with the planned size, stop and target is replaced by
+ * what really happened, so the text reads as one account that matches the broker's records.
+ */
+async function noteFill(q: Queryable, tradeId: number, qty: number, price: number, stop: number, target: number, exitBy: string | null): Promise<void> {
+  const r = (await q.query<Row>("select reason, ref_price from anchor.trades where id = $1", [tradeId]))[0];
   const text = String(r?.reason ?? "");
-  if (text.includes("Fill update:")) return;
+  if (text.includes("Order filled:")) return;
+  const ref = nn(r?.ref_price);
   const planned = /about (\d+) shares/.exec(text)?.[1];
-  const note = ` Fill update: bought ${qty} shares at $${price.toFixed(2)}${planned && Number(planned) !== qty ? ` (the morning plan said about ${planned}; the size was re-checked against live prices and cash at the open)` : ""}; the stop is $${stop.toFixed(2)} and the target $${target.toFixed(2)}, measured from the fill price. Where these differ from the plan above, these are the figures at the broker.`;
-  await q.query("update anchor.trades set reason = reason || $2 where id = $1", [tradeId, note]);
+  const jump = ref && price > ref * 1.01 ? ` The fill came in ${((price / ref - 1) * 100).toFixed(1)}% above the price the plan was made at, so the \u201Cbarely moved\u201D remark above describes the pre-market price.` : "";
+  const done = `Order filled: bought ${qty} shares at $${price.toFixed(2)} (about $${Math.round(qty * price).toLocaleString("en-US")})${planned && Number(planned) !== qty ? `, fewer than the ${planned} first planned because the size was re-checked against live prices and cash at the open` : ""}; to be sold by ${exitBy ?? "the last allowed day"} at the latest, with a stop at $${stop.toFixed(2)} and a target at $${target.toFixed(2)}, both measured from the fill price.${jump}`;
+  const replaced = /Plan: about \d+ shares.*?target at \$[\d.,]+\./.exec(text) ? text.replace(/Plan: about \d+ shares.*?target at \$[\d.,]+\./, done) : `${text} ${done}`;
+  await q.query("update anchor.trades set reason = $2 where id = $1", [tradeId, replaced]);
 }
 
 /** Reads Alpaca's orders back and brings our trade records in line: fills, closes, stop-outs, rejections. */
@@ -213,7 +221,7 @@ export async function reconcile(q: Queryable, broker: Broker, now: Date): Promis
       const target = Math.round(price * (1 + cond.params.takeProfitPct / 100) * 100) / 100;
       await q.query("update anchor.trades set status = 'open', entry_at = $2, entry_price = $3, qty = $4, exit_by = $5, stop_price = $6, target_price = $7, updated_at = now() where id = $1", [t.id, entryAt.toISOString(), price, qty, exitBy, stop, target]);
       rep.opened++;
-      await noteFill(q, t.id, qty, price, stop, target);
+      await noteFill(q, t.id, qty, price, stop, target, exitBy);
       await audit(q, "fill", `Bought ${qty} ${t.ticker} at $${price.toFixed(2)}; must be sold by ${exitBy}`, { tradeId: t.id });
       // A resting stop at the broker protects the position even if this system were unreachable.
       try {
@@ -231,7 +239,7 @@ export async function reconcile(q: Queryable, broker: Broker, now: Date): Promis
         const exitBy = computeExitBy(nyDate(entryAt), cond.params.maxHoldTradingDays);
         await q.query("update anchor.trades set status = 'open', entry_at = $2, entry_price = $3, qty = $4, exit_by = $5, stop_price = $6, target_price = $7, updated_at = now() where id = $1", [t.id, entryAt.toISOString(), price, o.filledQty, exitBy, price * (1 - cond.params.stopLossPct / 100), price * (1 + cond.params.takeProfitPct / 100)]);
         rep.opened++;
-        await noteFill(q, t.id, o.filledQty, price, Math.round(price * (1 - cond.params.stopLossPct / 100) * 100) / 100, Math.round(price * (1 + cond.params.takeProfitPct / 100) * 100) / 100);
+        await noteFill(q, t.id, o.filledQty, price, Math.round(price * (1 - cond.params.stopLossPct / 100) * 100) / 100, Math.round(price * (1 + cond.params.takeProfitPct / 100) * 100) / 100, exitBy);
       } else {
         await q.query("update anchor.trades set status = 'failed', note = $2, updated_at = now() where id = $1", [t.id, `Entry order ${o.status}; nothing was bought.`]);
         rep.failed++;
@@ -287,7 +295,11 @@ async function cancelStop(q: Queryable, broker: Broker, t: TradeRow): Promise<"g
   }
   for (let i = 0; i < 6; i++) {
     const so = await broker.getOrder(t.protectiveOrderId).catch(() => null);
-    if (!so || ["canceled", "expired"].includes(so.status)) return "gone";
+    if (!so || ["canceled", "expired"].includes(so.status)) {
+      // The stop no longer exists: forget it, so that if the sell that follows is refused, a fresh stop is placed on the next minute.
+      await q.query("update anchor.trades set protective_order_id = null where id = $1", [t.id]);
+      return "gone";
+    }
     if (so.status === "filled" && so.filledAvgPrice != null) {
       await closeRecord(q, t, so, "stop_loss", "The resting stop filled while we were exiting.");
       return "filled";
@@ -354,7 +366,11 @@ export async function monitor(q: Queryable, broker: Broker, now: Date): Promise<
   const rep = { checked: open.length, exits: 0, trims: 0 };
   if (open.length === 0) return rep;
   const cond = await currentConditions(q, now);
-  const snaps = await broker.snapshots(open.map((t) => t.ticker));
+  // A data outage must not stop the time-limit sells, which need no price.
+  const snaps = await broker.snapshots(open.map((t) => t.ticker)).catch(async (e) => {
+    await audit(q, "order", `Prices could not be read this minute (${e instanceof Error ? e.message.slice(0, 120) : String(e)}); time-limit exits still run.`);
+    return {} as Awaited<ReturnType<Broker["snapshots"]>>;
+  });
   for (const t of open) {
     const entryDate = t.entryAt ? nyDate(new Date(t.entryAt)) : nyDate(now);
     const v = exitVerdict({ ticker: t.ticker, entryDate, exitBy: t.exitBy ?? computeExitBy(entryDate, cond.params.maxHoldTradingDays), entryPrice: t.entryPrice ?? 0, stopPrice: t.stopPrice, targetPrice: t.targetPrice }, snaps[t.ticker]?.price ?? null, now, cond.params.maxHoldTradingDays, env.pilotEnd);

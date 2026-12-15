@@ -11,6 +11,6 @@ export async function GET(): Promise<NextResponse> {
     const db = await getReadyDb();
     return NextResponse.json({ ok: true, live: await getLive(db) }, { headers: { "cache-control": "no-store" } });
   } catch (e) {
-    return NextResponse.json({ ok: false, error: e instanceof Error ? e.message : "unavailable" }, { status: 503 });
+    return NextResponse.json({ ok: false, error: "unavailable" }, { status: 503 });
   }
 }

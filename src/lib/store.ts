@@ -38,7 +38,7 @@ export interface ConditionsRow {
 }
 
 export async function currentConditions(q: Queryable, at: Date = new Date()): Promise<ConditionsRow> {
-  const r = await q.query<Row>("select version, effective_from, params, summary, source from anchor.conditions where effective_from <= $1 order by version desc limit 1", [at.toISOString()]);
+  const r = await q.query<Row>("select version, effective_from, params, summary, source from anchor.conditions where effective_from <= $1 order by effective_from desc, version desc limit 1", [at.toISOString()]);
   if (!r[0]) return { version: 0, effectiveFrom: new Date(0).toISOString(), params: INITIAL_CONDITIONS, summary: "Defaults (not yet saved).", source: "initial" };
   const row = r[0];
   return { version: n(row.version), effectiveFrom: iso(row.effective_from) as string, params: { ...INITIAL_CONDITIONS, ...(row.params as Conditions) }, summary: String(row.summary), source: String(row.source) };

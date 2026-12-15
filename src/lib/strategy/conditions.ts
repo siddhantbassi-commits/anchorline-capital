@@ -1,3 +1,4 @@
+import { canonSector } from "./sectors";
 import { z } from "zod";
 
 /**
@@ -94,7 +95,7 @@ export interface MergeResult {
 
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
 const normTicker = (t: string): string => t.trim().toUpperCase().replace(/[^A-Z.\-]/g, "");
-const normSector = (s: string): string => s.trim().toLowerCase();
+const normSector = (s: string): string => canonSector(s);
 
 export function mergeConditions(prev: Conditions, patch: ConditionPatch): MergeResult {
   const next: Conditions = { ...prev, excludedTickers: [...prev.excludedTickers], excludedSectors: [...prev.excludedSectors], notes: [...prev.notes] };
@@ -146,10 +147,12 @@ export function mergeConditions(prev: Conditions, patch: ConditionPatch): MergeR
       changes.push(`${t} may be bought again.`);
     }
   }
-  for (const s of (patch.addExcludedSectors ?? []).map(normSector).filter(Boolean)) {
+  for (const raw of patch.addExcludedSectors ?? []) {
+    const s = normSector(raw);
+    if (!s) continue;
     if (!next.excludedSectors.includes(s)) {
       next.excludedSectors.push(s);
-      changes.push(`Will not buy ${s} stocks.`);
+      changes.push(`Will not buy ${s} stocks${raw.trim().toLowerCase() !== s ? ` (this covers what you called "${raw.trim()}")` : ""}.`);
     }
   }
   for (const s of (patch.removeExcludedSectors ?? []).map(normSector).filter(Boolean)) {

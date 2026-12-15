@@ -23,7 +23,7 @@ function PaceRing({ pace }: { pace: PaceView }) {
 /** "N of 20 completed trades": a ring and one segment per trade, solid when completed, outlined while open. */
 export function PaceMeter({ pace, compact = false }: { pace: PaceView; compact?: boolean }) {
   const segs = Array.from({ length: pace.target }, (_, i) => (i < pace.completed ? "done" : i < pace.completed + pace.open ? "open" : "todo"));
-  const remaining = Math.max(0, pace.target - pace.completed);
+  const remaining = Math.max(0, pace.target - pace.completed - pace.open);
   return (
     <div className={`pace ${compact ? "pace--compact" : ""}`}>
       <div className="pace__top">
@@ -36,7 +36,7 @@ export function PaceMeter({ pace, compact = false }: { pace: PaceView; compact?:
           <p className="pace__note">
             {pace.open} open now
             {" · "}
-            {remaining === 0 ? "target reached" : `${remaining} more to go`}
+            {remaining === 0 ? "enough open or completed to reach the target" : `${remaining} more needed beyond these`}
             {" · "}
             {pace.sessionsLeft} trading session{pace.sessionsLeft === 1 ? "" : "s"} left until {fmtDate(pace.deadline)}
           </p>

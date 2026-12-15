@@ -55,7 +55,7 @@ export async function verifyUrl(url: string, title: string, ticker: string | nul
       // A bot block is not evidence the page is gone, but only publishers we recognise get that benefit of the doubt.
       if (GENERIC_URL.test(new URL(finalUrl).pathname)) return { ok: false, status: r.status, finalUrl, note: "The link goes to a general stock or newsroom page, not to the article." };
       if (!BOT_BLOCKED_OK.test(new URL(finalUrl).hostname) && !BOT_BLOCKED_OK.test(host)) return { ok: false, status: r.status, finalUrl, note: `HTTP ${r.status} and the publisher is not one we recognise, so the article could not be confirmed.` };
-      return { ok: true, status: r.status, finalUrl, note: `The publisher blocks automated checks (HTTP ${r.status}), so the page content could not be compared; the link is the publisher's own article address from the news feed.`, access: "blocked" };
+      return { ok: true, status: r.status, finalUrl, note: `The publisher blocks automated checks (HTTP ${r.status}), so its content could not be compared with the headline; the link is the publisher's own article address from the news feed.`, access: "blocked" };
     }
     if (r.status < 200 || r.status >= 300) return { ok: false, status: r.status, finalUrl, note: `HTTP ${r.status}.` };
     const type = r.headers.get("content-type") ?? "";

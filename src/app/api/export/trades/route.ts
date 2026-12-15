@@ -7,7 +7,8 @@ export const maxDuration = 30;
 /** A cell that starts with = + - @ or a tab/return would be run as a formula by a spreadsheet; headlines come from the internet, so they are defused. */
 export const csvCell = (v: unknown): string => {
   let s = v == null ? "" : String(v);
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  // Plain numbers (including negative ones) stay numbers; only text that could run as a formula is defused.
+  if (typeof v !== "number" && !/^-?\d+(?:\.\d+)?$/.test(s) && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 

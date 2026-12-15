@@ -61,6 +61,10 @@ export async function handleInbound(q: Queryable, mail: InboundMail, deps: Handl
     await q.query("update anchor.emails set status = $2, note = $3, authorized = $4, intent = $5, applied = $6 where id = $1", [id, status, note.slice(0, 600), extra.authorized ?? null, extra.intent ?? null, extra.applied === undefined ? null : JSON.stringify(extra.applied)]);
   };
 
+  if (reuseId != null && (await q.query("select 1 from anchor.conditions where email_id = $1 limit 1", [id])).length > 0) {
+    await finish("handled", "The change in this email was applied before an earlier interruption; it is not applied a second time.", { authorized: true });
+    return { status: "applied", note: "already applied" };
+  }
   if (mail.from === env.smtpUser.toLowerCase() || mail.autoSubmitted || isNoReply(mail.from) || looksAutomatic(mail.subject, body)) {
     await finish("ignored", "Automatic or own message; not acted on and never answered.", { authorized: false });
     return { status: "ignored", note: "automatic" };
@@ -85,7 +89,8 @@ export async function handleInbound(q: Queryable, mail: InboundMail, deps: Handl
   let usedFallback = false;
   try {
     const inForce = await currentConditions(q, now);
-    const rulesText = `Now: ${describeConditions(inForce.params).join("; ")}. Last change: ${inForce.summary}. Original rules: ${describeConditions(INITIAL_CONDITIONS).join("; ")}.`;
+    const waiting = await q.query<{ version: number; effective_from: Date | string; summary: string }>("select version, effective_from, summary from anchor.conditions where effective_from > $1 order by effective_from, version", [now.toISOString()]);
+    const rulesText = `Now: ${describeConditions(inForce.params).join("; ")}. Last change: ${inForce.summary}. Original rules: ${describeConditions(INITIAL_CONDITIONS).join("; ")}.${waiting.length ? ` Changes already scheduled but not started: ${waiting.map((w) => `from ${nyDate(new Date(w.effective_from))}: ${w.summary}`).join(" | ")}.` : ""}`;
     reading = await (deps.read ?? ((s, b) => readMail(q, s, b, nyDate(now), rulesText)))(mail.subject, forModel);
   } catch {
     reading = fallbackRead(mail.subject, embedded.text);
@@ -124,23 +129,32 @@ export async function handleInbound(q: Queryable, mail: InboundMail, deps: Handl
     const basis = effectiveFrom > now ? await currentConditions(q, effectiveFrom) : cur;
     const merged = mergeConditions(basis.params, patch);
     for (const a of merged.adjusted) notApplied.push(a);
+    let version: number | null = null;
     if (merged.changes.length > 0) {
-      const version = await saveConditions(q, merged.next, `${merged.changes.join(" ")}`, "email", id, effectiveFrom);
-      if (effectiveFrom <= now) await carryIntoQueued(q, cur.params, patch, id, now);
+      version = await saveConditions(q, merged.next, `${merged.changes.join(" ")}`, "email", id, effectiveFrom);
       lines.push(`Conditions version ${version} ${effectiveFrom > now ? `starts at the US open on ${nyDate(effectiveFrom)}` : "is in force now"}:`);
       for (const c of merged.changes) lines.push(` - ${c}`);
       applied = { version, changes: merged.changes, effectiveFrom: effectiveFrom.toISOString() };
       status = "applied";
       await audit(q, "conditions", `Conditions v${version} from email: ${merged.changes.join(" ")}`, { emailId: id });
     }
+    // Changes already scheduled to start later keep in step: an instruction given now overrides what was waiting; a dated one fills in what the later change left alone.
+    const carried = await carryIntoQueued(q, basis.params, patch, id, effectiveFrom, effectiveFrom <= now ? "override" : "fill", now);
+    for (const c of carried) lines.push(c);
+    if (carried.length > 0) {
+      status = "applied";
+      applied = { ...((applied as object | null) ?? {}), carried: carried.length };
+    }
     const liq = reading.liquidate;
     if (liq && (liq.all || liq.tickers.length)) {
-      await kvSet(q, "liquidate", { all: liq.all, tickers: liq.tickers.map((t) => t.toUpperCase()), at: now.toISOString(), emailId: id });
-      lines.push(liq.all ? " - All open positions will be sold at the next opportunity while the market is open." : ` - Will sell: ${liq.tickers.join(", ")}.`);
+      const notBefore = effectiveFrom > now ? effectiveFrom.toISOString() : null;
+      await kvSet(q, "liquidate", { all: liq.all, tickers: liq.tickers.map((t) => t.toUpperCase()), at: now.toISOString(), emailId: id, notBefore });
+      const when = notBefore ? `from the US open on ${nyDate(effectiveFrom)}` : "at the next opportunity while the market is open";
+      lines.push(liq.all ? ` - All open positions will be sold ${when}.` : ` - Will sell ${when}: ${liq.tickers.join(", ")}.`);
       status = "applied";
       applied = { ...(applied as object | null), liquidate: liq };
     }
-    if (merged.changes.length === 0 && !reading.liquidate) lines.push("Nothing needed to change: those conditions were already in force.");
+    if (merged.changes.length === 0 && carried.length === 0 && !reading.liquidate) lines.push("Nothing needed to change: those conditions were already in force and nothing scheduled differs.");
   }
 
   for (const f of forbidden) notApplied.push(`Not done: ${f}. The pilot's safety rules (paper account only, single-stock cap, cash never exhausted, every trade tied to specific news, reports only to the committee) cannot be switched off by email.`);
@@ -195,18 +209,36 @@ export async function handleInbound(q: Queryable, mail: InboundMail, deps: Handl
 }
 
 /**
- * An immediate change must not be undone by a change that was already waiting to start. Each waiting version gets the same
- * change, but only for settings it did not itself decide (its value still equals today's), so a deliberate later value stays.
+ * Changes already scheduled to start after `from` are kept in step with a new instruction.
+ * "override": the instruction was given for now, so it replaces what was waiting for the same settings (the latest word wins,
+ * which also lets "ignore my earlier email, keep 10%" cancel a waiting 5%). "fill": the instruction starts at a later date, so a
+ * waiting change keeps any value it set on purpose and only receives the settings it left at the earlier level.
+ * Returns plain sentences describing what was changed in waiting versions.
  */
-async function carryIntoQueued(q: Queryable, before: Record<string, unknown>, patch: ConditionPatch, emailId: number, now: Date): Promise<void> {
-  const queued = await q.query<{ version: number; effective_from: Date | string; params: Record<string, unknown> }>("select version, effective_from, params from anchor.conditions where effective_from > $1 order by version", [now.toISOString()]);
-  for (const qv of queued) {
-    const own: ConditionPatch = {};
-    for (const [k, v] of Object.entries(patch)) if (JSON.stringify((qv.params as Record<string, unknown>)[k]) === JSON.stringify(before[k])) (own as Record<string, unknown>)[k] = v;
+async function carryIntoQueued(q: Queryable, basis: Record<string, unknown>, patch: ConditionPatch, emailId: number, from: Date, mode: "override" | "fill", now: Date): Promise<string[]> {
+  const rows = await q.query<{ version: number; effective_from: Date | string; params: Record<string, unknown> }>("select version, effective_from, params from anchor.conditions where effective_from > $1 order by effective_from, version", [from.toISOString()]);
+  // Several versions can share a start time (carried copies): the newest one is the one that will be in force.
+  const latest = new Map<string, (typeof rows)[number]>();
+  for (const r of rows) latest.set(new Date(r.effective_from).toISOString(), r);
+  const out: string[] = [];
+  for (const qv of latest.values()) {
+    const full = { ...INITIAL_CONDITIONS, ...(qv.params as object) } as Conditions;
+    let own: ConditionPatch = patch;
+    if (mode === "fill") {
+      own = {};
+      for (const [k, v] of Object.entries(patch)) {
+        const isList = /^(?:add|remove)Excluded/.test(k);
+        if (isList || JSON.stringify((qv.params as Record<string, unknown>)[k]) === JSON.stringify(basis[k])) (own as Record<string, unknown>)[k] = v;
+      }
+    }
     if (Object.keys(own).length === 0) continue;
-    const m = mergeConditions({ ...INITIAL_CONDITIONS, ...(qv.params as object) } as Conditions, own);
-    if (m.changes.length) await saveConditions(q, m.next, `${m.changes.join(" ")} (carried into the change that starts ${nyDate(new Date(qv.effective_from))})`, "email", emailId, new Date(qv.effective_from));
+    const m = mergeConditions(full, own);
+    if (m.changes.length === 0) continue;
+    const day = nyDate(new Date(qv.effective_from));
+    await saveConditions(q, m.next, `${m.changes.join(" ")} (applied to the change that starts ${day})`, "email", emailId, new Date(qv.effective_from));
+    out.push(` - The change already scheduled to start on ${day} was updated too: ${m.changes.join(" ")}`);
   }
+  return out;
 }
 
 /** Reads new mail and handles each message. The IMAP position is remembered so a message is never processed twice. */

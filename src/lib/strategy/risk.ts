@@ -1,3 +1,4 @@
+import { sectorBlocked } from "./sectors";
 import type { Conditions } from "./conditions";
 
 /**
@@ -45,12 +46,6 @@ export const CAP_SAFETY = 0.9;
 export const SLIPPAGE = 0.003;
 export const MIN_TRADE_DOLLARS = 250;
 
-const sectorMatches = (sector: string | null | undefined, excluded: string[]): boolean => {
-  if (!sector) return false;
-  const s = sector.toLowerCase();
-  return excluded.some((e) => s.includes(e.toLowerCase()) || e.toLowerCase().includes(s));
-};
-
 export function sizeEntry(port: PortfolioState, req: EntryRequest, c: Conditions): EntryDecision {
   const blocks: string[] = [];
   const notes: string[] = [];
@@ -62,7 +57,8 @@ export function sizeEntry(port: PortfolioState, req: EntryRequest, c: Conditions
   if (!c.tradingEnabled) blocks.push("New buying is paused by the current conditions.");
   if (!req.tradable) blocks.push(`${ticker} is not tradable on the paper account.`);
   if (c.excludedTickers.map((t) => t.toUpperCase()).includes(ticker)) blocks.push(`${ticker} is on the do-not-buy list.`);
-  if (sectorMatches(req.sector, c.excludedSectors)) blocks.push(`${ticker} is in an avoided sector (${req.sector}).`);
+  const sb = sectorBlocked(req.sector, c.excludedSectors);
+  if (sb.blocked) blocks.push(sb.unknown ? `${ticker}'s sector is not known and a sector is currently avoided, so it is not bought.` : `${ticker} is in an avoided sector (${req.sector}).`);
   if (c.onlyTickers && !c.onlyTickers.map((t) => t.toUpperCase()).includes(ticker)) blocks.push(`${ticker} is not on the allowed list.`);
   if (!(req.price > 0)) blocks.push("No usable price.");
   if (req.price > 0 && req.price < c.minPrice) blocks.push(`Price $${req.price.toFixed(2)} is below the $${c.minPrice} minimum.`);

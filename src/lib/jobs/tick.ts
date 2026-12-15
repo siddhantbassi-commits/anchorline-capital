@@ -68,8 +68,9 @@ export async function runTick(q: Queryable, broker: Broker | null, now = new Dat
       if (marketHours) {
         await step("sweep", async () => await sweepOrphans(q, broker, now), 20_000);
         await step("liquidate", async () => {
-          const flag = await kvGet<{ all: boolean; tickers: string[] }>(q, "liquidate");
+          const flag = await kvGet<{ all: boolean; tickers: string[]; notBefore?: string | null }>(q, "liquidate");
           if (!flag) return "none";
+          if (flag.notBefore && now.getTime() < new Date(flag.notBefore).getTime()) return "scheduled";
           const open = await tradesByStatus(q, ["open"]);
           const targets = open.filter((t) => flag.all || flag.tickers.includes(t.ticker.toUpperCase()));
           let closed = 0;

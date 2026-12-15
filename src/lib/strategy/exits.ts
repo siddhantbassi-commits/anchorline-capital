@@ -1,4 +1,4 @@
-import { addTradingDays, nyDate, nyParts, tradingDaysBetween } from "../time";
+import { addTradingDays, EARLY_CLOSE, nyDate, nyParts, tradingDaysBetween } from "../time";
 
 /** The date by which the pilot wants 20 completed trades. Positions bought before it that would otherwise run past it are sold by it (still within the three-day limit). */
 export const PACE_DEADLINE = "2026-12-18";
@@ -26,6 +26,8 @@ export interface ExitVerdict {
 
 /** At or after this New York time on the last allowed day, everything left is sold. */
 export const FORCE_EXIT_NY_MINUTES = 15 * 60 + 40;
+/** On a half day the market closes at 1 PM, so the forced sell moves to 12:40 PM. */
+export const forceExitMinutes = (date: string): number => (EARLY_CLOSE.has(date) ? 12 * 60 + 40 : FORCE_EXIT_NY_MINUTES);
 
 export function exitVerdict(
   t: OpenTradeView,
@@ -43,8 +45,8 @@ export function exitVerdict(
   const tightened = limit < t.exitBy;
 
   if (today > exitBy) return { exit: true, reason: tightened ? "conditions_tightened" : "time_limit", detail: `Past the last allowed day (${exitBy}).` };
-  if (today === exitBy && minutes >= FORCE_EXIT_NY_MINUTES) return { exit: true, reason: tightened ? "conditions_tightened" : "time_limit", detail: `Last allowed day (${exitBy}): selling before the close.` };
-  if (pilotEnd && today >= pilotEnd && minutes >= FORCE_EXIT_NY_MINUTES) return { exit: true, reason: "pilot_end", detail: `Last day of the pilot (${pilotEnd}).` };
+  if (today === exitBy && minutes >= forceExitMinutes(today)) return { exit: true, reason: tightened ? "conditions_tightened" : "time_limit", detail: `Last allowed day (${exitBy}): selling before the close.` };
+  if (pilotEnd && today >= pilotEnd && minutes >= forceExitMinutes(today)) return { exit: true, reason: "pilot_end", detail: `Last day of the pilot (${pilotEnd}).` };
   if (price != null && price > 0) {
     if (t.stopPrice != null && price <= t.stopPrice) return { exit: true, reason: "stop_loss", detail: `Price $${price.toFixed(2)} reached the stop at $${t.stopPrice.toFixed(2)}.` };
     if (t.targetPrice != null && price >= t.targetPrice) return { exit: true, reason: "take_profit", detail: `Price $${price.toFixed(2)} reached the target at $${t.targetPrice.toFixed(2)}.` };

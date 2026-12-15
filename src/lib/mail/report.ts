@@ -121,11 +121,11 @@ export function renderReport(d: ReportData, now: Date, appUrl: string): { subjec
   h("Since the last report");
   if (d.closed.length === 0 && d.opened.length === 0) p("No trades were bought or sold since the last report.");
   for (const t of d.withdrawn) li(`Not bought: ${t.ticker}${t.company ? ` (${t.company})` : ""}. ${String(t.note ?? "").slice(0, 300)}`);
-  for (const t of d.opened) li(`Bought ${n(t.qty)} ${t.ticker} at ${money(t.entry_price)}; to be sold by ${String(t.exit_by).slice(0, 10)}.`);
+  for (const t of d.opened) li(`Bought ${n(t.qty)} ${t.ticker}${t.company ? ` (${t.company})` : ""} at ${money(t.entry_price)}; to be sold by ${String(t.exit_by).slice(0, 10)}, stop ${money(t.stop_price)}, target ${money(t.target_price)}. Because: \u201C${String(t.quote ?? t.news_title ?? "").replace(/\s+/g, " ").slice(0, 200)}\u201D News: ${t.news_url}`);
   for (const t of d.closed) li(`Sold ${n(t.qty)} ${t.ticker} at ${money(t.exit_price)} (${String(t.exit_reason ?? "").replace(/_/g, " ")}): ${n(t.pnl) >= 0 ? "gain" : "loss"} of ${usd(Math.abs(n(t.pnl)), 2)} (${pct(n(t.return_pct))}). It was bought because: ${String(t.quote ?? t.news_title ?? "").slice(0, 160)}`);
   if (d.carried.length) {
     p("Still held from earlier:");
-    for (const t of d.carried) li(`${t.ticker}: ${n(t.qty)} shares bought at ${money(t.entry_price)}; must be sold by ${String(t.exit_by).slice(0, 10)}.`);
+    for (const t of d.carried) li(`${t.ticker}: ${n(t.qty)} shares bought at ${money(t.entry_price)}; must be sold by ${String(t.exit_by).slice(0, 10)}. News: ${t.news_url}`);
   }
   if (d.trustMoves.length) {
     p("What the system learned from closed trades:");

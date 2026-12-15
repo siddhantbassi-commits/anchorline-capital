@@ -18,7 +18,7 @@ interface Props {
 const easeOut = (t: number): number => 1 - Math.pow(1 - t, 4);
 
 /** A number that counts up on load and glides to new values. The server renders the final value, so it reads correctly without JavaScript, and reduced motion shows the final value straight away. */
-export function CountUp({ value, kind, from = 0, duration = 1.1, className = "", flash = false }: Props) {
+export function CountUp({ value, kind, duration = 1.1, className = "", flash = false }: Props) {
   const reduce = useReducedMotion();
   const [shown, setShown] = useState(value);
   const shownRef = useRef(value);
@@ -34,7 +34,8 @@ export function CountUp({ value, kind, from = 0, duration = 1.1, className = "",
     }
     const isFirst = first.current;
     first.current = false;
-    const start = isFirst ? from : shownRef.current;
+    // The first paint shows the real figure at once (a screenshot or a slow connection must never catch a half-counted number); later changes glide.
+    const start = isFirst ? value : shownRef.current;
     let timer: number | undefined;
     if (!isFirst && flash && value !== shownRef.current) {
       setDir(value > shownRef.current ? "up" : "down");

@@ -222,9 +222,10 @@ describe("small defences", () => {
     await executePlan(db, broker, new Date("2026-12-15T14:40:00Z"));
     await reconcile(db, broker, new Date("2026-12-15T14:41:00Z"));
     const reason = (await db.query<{ reason: string }>("select reason from anchor.trades"))[0].reason;
-    expect(reason).toMatch(/Fill update: bought \d+ shares at \$50/);
+    expect(reason).toMatch(/Order filled: bought \d+ shares at \$50/);
+    expect(reason).not.toMatch(/Plan: about/);
     await reconcile(db, broker, new Date("2026-12-15T14:42:00Z"));
-    expect(((await db.query<{ reason: string }>("select reason from anchor.trades"))[0].reason.match(/Fill update/g) ?? []).length).toBe(1);
+    expect(((await db.query<{ reason: string }>("select reason from anchor.trades"))[0].reason.match(/Order filled/g) ?? []).length).toBe(1);
     vi.unstubAllGlobals();
   });
 });

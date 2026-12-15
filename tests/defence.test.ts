@@ -116,7 +116,8 @@ describe("spreadsheet export and broker match", () => {
     expect(csvCell("@SUM(A1)")).toBe("'@SUM(A1)");
     expect(csvCell("a, b")).toBe('"a, b"');
     expect(csvCell(null)).toBe("");
-    expect(csvCell(-3.5)).toBe("'-3.5");
+    expect(csvCell(-3.5)).toBe("-3.5");
+    expect(csvCell("-cmd|calc")).toBe("'-cmd|calc");
     expect(csvCell("line1\nline2")).toBe('"line1\nline2"');
   });
 

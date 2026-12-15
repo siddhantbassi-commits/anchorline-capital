@@ -1,0 +1,141 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createMigratedPglite } from "@/lib/db";
+import type { Db } from "@/lib/db/port";
+import { seed, currentConditions, kvGet } from "@/lib/store";
+import { handleInbound } from "@/lib/mail/inbound";
+import { MailReading } from "@/lib/ai/mailread";
+import type { InboundMail } from "@/lib/mail/transport";
+import { canonSector, sectorBlocked } from "@/lib/strategy/sectors";
+import { exitVerdict } from "@/lib/strategy/exits";
+import { headlineConflict } from "@/lib/strategy/plan";
+import { monitor, executePlan, tradesByStatus } from "@/lib/exec/trading";
+import { FakeBroker } from "./helpers/fake-broker";
+
+process.env.SMTP_USER = "pilot@example.org";
+process.env.SMTP_APP_PASSWORD = "x";
+process.env.MAIL_MODE = "sandbox";
+process.env.AUTHORIZED_SENDER = "squad_1@pg27.mesaschool.co";
+process.env.REPORT_TO = "squad_1@pg27.mesaschool.co";
+
+let db: Db;
+let uid = 5000;
+const mail = (over: Partial<InboundMail> = {}): InboundMail => ({ uid: uid++, messageId: `<e${uid}@x>`, inReplyTo: null, from: "squad_1@pg27.mesaschool.co", fromName: "Karthik", to: "pilot@example.org", subject: "Change of conditions", text: "x", date: new Date("2026-12-15T12:00:00Z"), autoSubmitted: false, authResults: null, ...over });
+const reading = (r: Record<string, unknown>) => async () => MailReading.parse({ intent: "conditions_change", claimed_author: "karthik", changes: {}, forbidden_requests: [], summary: "test", ...r });
+const send = (at: string, changes: Record<string, unknown>, extra: Record<string, unknown> = {}) => handleInbound(db, mail({ text: "x" }), { read: reading({ changes, ...extra }), now: new Date(at) });
+const at = async (iso: string) => (await currentConditions(db, new Date(iso))).params;
+
+beforeEach(async () => {
+  db = await createMigratedPglite();
+  await seed(db);
+});
+
+describe("sequences of dated and retracting emails", () => {
+  it("A: 'keep 10%' after 'from Thursday 5%' cancels the waiting 5%", async () => {
+    await send("2026-12-15T12:00:00Z", { maxPositionPct: 5 }, { effective_date: "2026-12-17" });
+    const r = await send("2026-12-15T13:00:00Z", { maxPositionPct: 10 });
+    expect(r.status).toBe("applied");
+    expect((await at("2026-12-17T15:00:00Z")).maxPositionPct).toBe(10);
+    const reply = (await db.query<{ body: string }>("select body from anchor.emails where direction = 'out' order by id desc limit 1"))[0].body;
+    expect(reply).toMatch(/scheduled to start on 2026-12-17 was updated/);
+    expect(reply).not.toMatch(/already in force and nothing scheduled differs/);
+  });
+  it("B: dated out of order, both survive", async () => {
+    await send("2026-12-15T12:00:00Z", { maxPositionPct: 5 }, { effective_date: "2026-12-18" });
+    await send("2026-12-15T12:30:00Z", { addExcludedSectors: ["energy"] }, { effective_date: "2026-12-17" });
+    const thu = await at("2026-12-17T15:00:00Z");
+    expect(thu.excludedSectors).toContain("energy");
+    expect(thu.maxPositionPct).toBe(10);
+    const fri = await at("2026-12-18T15:00:00Z");
+    expect(fri.maxPositionPct).toBe(5);
+    expect(fri.excludedSectors).toContain("energy");
+  });
+  it("C: an immediate cap overrides the waiting cap but keeps its other settings", async () => {
+    await send("2026-12-15T12:00:00Z", { maxPositionPct: 5, addExcludedSectors: ["energy"] }, { effective_date: "2026-12-17" });
+    await send("2026-12-15T13:00:00Z", { maxPositionPct: 8 });
+    const thu = await at("2026-12-17T15:00:00Z");
+    expect(thu.maxPositionPct).toBe(8);
+    expect(thu.excludedSectors).toContain("energy");
+  });
+  it("D: 'resume' cancels a waiting pause", async () => {
+    await send("2026-12-15T12:00:00Z", { tradingEnabled: false }, { effective_date: "2026-12-16" });
+    expect((await at("2026-12-16T15:00:00Z")).tradingEnabled).toBe(false);
+    await send("2026-12-15T13:00:00Z", { tradingEnabled: true });
+    expect((await at("2026-12-16T15:00:00Z")).tradingEnabled).toBe(true);
+  });
+  it("a dated sell-everything waits for its date", async () => {
+    await send("2026-12-15T12:00:00Z", {}, { liquidate: { all: true, tickers: [] }, effective_date: "2026-12-18", intent: "liquidate" });
+    const flag = await kvGet<{ notBefore: string | null }>(db, "liquidate");
+    expect(flag?.notBefore).toMatch(/^2026-12-18T14:30/);
+  });
+  it("a retried email whose change was already saved is not applied twice", async () => {
+    const m = mail({ text: "Halve the cap." });
+    await db.query("insert into anchor.emails (direction, kind, message_id, from_addr, to_addr, subject, body, ts, status) values ('in','inbound',$1,$2,'x','s','b',now(),'new')", [m.messageId, m.from]);
+    const id = (await db.query<{ id: number }>("select id from anchor.emails"))[0].id;
+    await db.query("insert into anchor.conditions (version, effective_from, params, summary, source, email_id) select 2, now(), params, 'x', 'email', $1 from anchor.conditions where version = 1", [id]);
+    const r = await handleInbound(db, m, { read: reading({ changes: { maxPositionPct: 2 } }), now: new Date("2026-12-15T12:10:00Z") });
+    expect(r.note).toBe("already applied");
+    expect((await db.query("select 1 from anchor.conditions")).length).toBe(2);
+  });
+});
+
+describe("sectors", () => {
+  it.each([
+    ["pharma", "healthcare"], ["biotech", "healthcare"], ["oil", "energy"], ["banks", "financials"], ["semiconductors", "technology"],
+    ["airlines", "industrials"], ["retail", "consumer"], ["health care", "healthcare"], ["real-estate", "real estate"], ["oil & gas", "energy"], ["consumer discretionary", "consumer"],
+  ])("%s means %s", (word, canon) => {
+    expect(canonSector(word)).toBe(canon);
+    expect(sectorBlocked(canon, [word]).blocked).toBe(true);
+    expect(sectorBlocked(word, [canon]).blocked).toBe(true);
+  });
+  it("does not block other sectors, and treats an unknown sector as blocked while one is avoided", () => {
+    expect(sectorBlocked("technology", ["energy"]).blocked).toBe(false);
+    expect(sectorBlocked(null, ["energy"])).toEqual({ blocked: true, unknown: true });
+    expect(sectorBlocked(null, [])).toEqual({ blocked: false, unknown: false });
+  });
+  it("an email 'avoid pharma' is stored as healthcare and says so", async () => {
+    await send("2026-12-15T12:00:00Z", { addExcludedSectors: ["pharma"] });
+    expect((await at("2026-12-15T13:00:00Z")).excludedSectors).toEqual(["healthcare"]);
+    const reply = (await db.query<{ body: string }>("select body from anchor.emails where direction = 'out'"))[0].body;
+    expect(reply).toMatch(/healthcare stocks \(this covers what you called "pharma"\)/);
+  });
+});
+
+describe("exits and stops", () => {
+  it("a half day is forced out at 12:40 New York, not 15:40", () => {
+    const t = { ticker: "A", entryDate: "2026-12-22", exitBy: "2026-12-24", entryPrice: 10, stopPrice: 9, targetPrice: 12 };
+    expect(exitVerdict(t, 10, new Date("2026-12-24T17:39:00Z"), 3, null).exit).toBe(false); // 12:39 NY
+    expect(exitVerdict(t, 10, new Date("2026-12-24T17:41:00Z"), 3, null).exit).toBe(true); // 12:41 NY
+  });
+  it("a price outage does not stop the time-limit sell", async () => {
+    const broker = new FakeBroker();
+    broker.setPrice("ACME", 50, 49.8);
+    await db.query("insert into anchor.trades (ticker, status, qty, entry_at, entry_price, stop_price, target_price, exit_by, reason, conditions_version) values ('ACME','open',10,'2026-12-15T14:40:00Z',50,48,53,'2026-12-17','r',1)");
+    await broker.submitOrder({ symbol: "ACME", side: "buy", qty: 10, type: "market", timeInForce: "day", clientOrderId: "seed" });
+    broker.snapshots = async () => { throw new Error("data api down"); };
+    const m = await monitor(db, broker, new Date("2026-12-17T20:45:00Z"));
+    expect(m.exits).toBe(1);
+  });
+  it("a trade planned on an earlier day that never reached the open is cancelled", async () => {
+    const broker = new FakeBroker();
+    const plan = await db.query<{ id: number }>("insert into anchor.plans (trade_date, status, summary) values ('2026-12-14','planned','x') returning id");
+    await db.query("insert into anchor.trades (ticker, plan_id, status, qty, reason, conditions_version) values ('OLD',$1,'planned',5,'r',1)", [plan[0].id]);
+    await db.query("insert into anchor.plans (trade_date, status, summary) values ('2026-12-15','planned','x')");
+    await executePlan(db, broker, new Date("2026-12-15T14:40:00Z"));
+    expect((await tradesByStatus(db, ["planned"])).length).toBe(0);
+    expect((await db.query<{ status: string }>("select status from anchor.trades where ticker = 'OLD'"))[0].status).toBe("cancelled");
+  });
+});
+
+describe("more headline guards", () => {
+  it.each([
+    ["Acme Cuts Full-Year Outlook", "guidance_raise"], ["Acme Lowers Guidance", "guidance_raise"], ["Acme Loses Key Contract", "contract_win"],
+    ["Acme Receives FDA Complete Response Letter", "fda_approval"], ["Acme Earnings Below Estimates", "earnings_beat"], ["Acme Calls Off Deal", "acquisition_target"],
+    ["Acme Shares Slide Despite Raised Outlook", "guidance_raise"], ["Acme receives fuel subsidy money from government", "contract_win"],
+  ])("refuses %s", (t, type) => expect(headlineConflict(t, type)).not.toBeNull());
+  it("keeps ordinary good news", () => {
+    expect(headlineConflict("Acme Raises Full-Year Outlook", "guidance_raise")).toBeNull();
+    expect(headlineConflict("Acme wins $95 million Navy contract", "contract_win")).toBeNull();
+  });
+});
+
+afterEach(() => vi.unstubAllGlobals());

@@ -18,18 +18,18 @@ const STEPS = [
   { icon: Mail, title: "Explain by email", text: "Each trade comes with its reason and a link to the news." },
 ];
 
-interface HomeData { live: LiveState | null; curve: number[]; familyToken: string | null; maxPos: number; maxHold: number; reserve: number; version: number }
+interface HomeData { live: LiveState | null; curve: number[]; familyToken: string | null; maxPos: number; maxHold: number; reserve: number; version: number; source: string }
 
 /** The same four reads the page always made, started once and shared by every part that needs them. Never rejects: the landing page must always load. */
 async function loadHome(): Promise<HomeData> {
-  const d: HomeData = { live: null, curve: [], familyToken: null, maxPos: INITIAL_CONDITIONS.maxPositionPct, maxHold: INITIAL_CONDITIONS.maxHoldTradingDays, reserve: INITIAL_CONDITIONS.cashReservePct, version: 1 };
+  const d: HomeData = { live: null, curve: [], familyToken: null, maxPos: INITIAL_CONDITIONS.maxPositionPct, maxHold: INITIAL_CONDITIONS.maxHoldTradingDays, reserve: INITIAL_CONDITIONS.cashReservePct, version: 1, source: "initial" };
   try {
     const db = await getData();
     const [l, c, fams, cond] = await Promise.all([getLive(db), getCurve(db), getFamilyDirectory(db), currentConditions(db)]);
     d.live = l;
     d.curve = c.slice(-60).map((p) => p.equity);
     d.familyToken = fams[0]?.token ?? null;
-    d.maxPos = cond.params.maxPositionPct; d.maxHold = cond.params.maxHoldTradingDays; d.reserve = cond.params.cashReservePct; d.version = cond.version;
+    d.maxPos = cond.params.maxPositionPct; d.maxHold = cond.params.maxHoldTradingDays; d.reserve = cond.params.cashReservePct; d.version = cond.version; d.source = cond.source;
   } catch {
     // Figures simply stay hidden when the records cannot be read.
   }
@@ -68,10 +68,10 @@ async function RolesData({ p }: { p: Promise<HomeData> }) {
   return <Roles familyHref={d.familyToken ? `/family/${d.familyToken}` : "/family"} />;
 }
 async function RulesData({ p }: { p: Promise<HomeData> }) {
-  const { maxPos, maxHold, reserve, version } = await p;
+  const { maxPos, maxHold, reserve, version, source } = await p;
   return (
     <>
-      <p className="sechead__lede">{version > 1 ? `Conditions version ${version}, updated by email. ` : ""}These limits are enforced in code on every order.</p>
+      <p className="sechead__lede">{version > 1 ? `Conditions version ${version}, ${source === "email" ? "updated by email" : "updated by the builder at the owner's request"}. ` : ""}These limits are enforced in code on every order.</p>
       <ul className="rules">
         <li className="card rule"><ShieldCheck size={20} strokeWidth={1.6} aria-hidden="true" /><div><b className="num">{maxPos}%</b><span>cap on any single stock</span></div></li>
         <li className="card rule"><Scale size={20} strokeWidth={1.6} aria-hidden="true" /><div><b className="num">{maxHold} trading days</b><span>the longest any position is held</span></div></li>
@@ -120,7 +120,7 @@ export default function Home() {
         </ol>
       </section>
 
-      <section aria-labelledby="rules-h" className="section">
+      <section id="rules" aria-labelledby="rules-h" className="section">
         <header className="sechead"><h2 id="rules-h">Rules in force</h2></header>
         <Suspense fallback={<div className="rules" aria-hidden="true">{Array.from({ length: 4 }, (_, i) => <div key={i} className="card rule skelcard" />)}</div>}>
           <RulesData p={data} />

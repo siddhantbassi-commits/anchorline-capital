@@ -43,7 +43,7 @@ export function TradesTable({ rows, hasEverTraded }: { rows: AnyRow[]; hasEverTr
   const uid = useId();
   const counts = useMemo(() => ({ all: rows.filter((r) => inFilter(r, "all")).length, open: rows.filter((r) => inFilter(r, "open")).length, closed: rows.filter((r) => inFilter(r, "closed")).length, withdrawn: rows.filter((r) => inFilter(r, "withdrawn")).length, considered: rows.filter((r) => inFilter(r, "considered")).length }), [rows]);
   const shown = rows.filter((r) => inFilter(r, filter));
-  const tabs: { id: Filter; label: string }[] = [{ id: "all", label: "All" }, { id: "open", label: "Open" }, { id: "closed", label: "Closed" }, { id: "withdrawn", label: "Withdrawn trades" }, { id: "considered", label: "Looked at, not taken" }];
+  const tabs: { id: Filter; label: string }[] = [{ id: "all", label: "All" }, { id: "open", label: "Open" }, { id: "closed", label: "Closed" }, { id: "withdrawn", label: "Withdrawn trades" }, { id: "considered", label: "Ideas passed over" }];
   const key = (r: AnyRow) => (r.kind === "trade" ? `t${r.trade.id}` : r.key);
 
   return (
@@ -77,7 +77,7 @@ export function TradesTable({ rows, hasEverTraded }: { rows: AnyRow[]; hasEverTr
                   <RowShell key={k} k={k} isOpen={isOpen} panelId={panelId} onToggle={() => setOpenKey(isOpen ? null : k)}
                     cells={<>
                       <td data-label="Stock"><Toggle isOpen={isOpen} panelId={panelId} onClick={() => setOpenKey(isOpen ? null : k)}><b className="tkr">{r.ticker}</b><small>Idea on {fmtDate(r.date)}</small></Toggle></td>
-                      <td data-label="Status"><div className="cell"><span className="badge badge--mute">Not taken</span></div></td>
+                      <td data-label="Status"><div className="cell"><span className="badge badge--mute">Passed over</span></div></td>
                       <td data-label="Bought" className="muted"><div className="cell">Not bought</div></td>
                       <td data-label="Sold" className="muted"><div className="cell">n/a</div></td>
                       <td data-label="Result" className="r muted"><div className="cell">n/a</div></td>
@@ -99,7 +99,7 @@ export function TradesTable({ rows, hasEverTraded }: { rows: AnyRow[]; hasEverTr
                     <td data-label="Bought"><div className="cell">{t.entryAt ? <><span>{fmtDate(t.entryAt)}</span><small className="num">{t.qty} &times; {t.entryPrice != null ? fmtUsd(t.entryPrice) : "n/a"}</small></> : <span className="muted">Not bought</span>}</div></td>
                     <td data-label="Sold"><div className="cell">{closed && t.exitAt ? <><span>{fmtDate(t.exitAt)}</span><small className="num">{t.exitPrice != null ? fmtUsd(t.exitPrice) : ""} &middot; {exitShort(t.exitReason)}</small></> : open ? <><span className="muted">Holding</span><small>Sell by {t.exitBy ? fmtDate(t.exitBy) : "n/a"}</small></> : <span className="muted">n/a</span>}</div></td>
                     <td data-label="Result" className="r"><div className="cell">{closed && t.pnl != null ? <><span className={`num tone-${tn}`}>{fmtSignedUsd(t.pnl)}</span><small className={`num tone-${tn}`}>{t.returnPct != null ? fmtSignedPct(t.returnPct) : ""}</small></> : <span className="muted">{open ? "In progress" : "n/a"}</span>}</div></td>
-                    <td data-label="Source"><div className="cell"><span>{t.sourceName ?? "n/a"}</span><small className="num">Score {t.score != null ? t.score.toFixed(2) : "n/a"}</small>{t.newsUrl && <a className="newslink" href={t.newsUrl} target="_blank" rel="noopener noreferrer">News article <ExternalLink size={12} aria-hidden="true" /></a>}</div></td>
+                    <td data-label="Source"><div className="cell"><span>{t.sourceName ?? "n/a"}</span><small className="num">Score {t.score != null ? t.score.toFixed(2) : "n/a"}</small>{t.newsUrl && <a className="newslink" href={t.newsUrl} target="_blank" rel="noopener noreferrer" aria-label={`News article behind the ${t.ticker} trade (opens in a new tab)`}>News article <ExternalLink size={12} aria-hidden="true" /></a>}</div></td>
                   </>}
                   detail={<TradeDetail r={r} />}
                 />
@@ -154,7 +154,7 @@ function TradeDetail({ r }: { r: TradeRow }) {
         )}
         {t.newsUrl ? (
           <p className="detail__link">
-            {t.newsTitle && <span className="detail__headline">{t.newsTitle}</span>}
+            {t.newsTitle && t.newsTitle !== t.quote && <span className="detail__headline">{t.newsTitle}</span>}
             <a className="btn btn--ghost" href={t.newsUrl} target="_blank" rel="noopener noreferrer">Open the news article <ExternalLink size={14} aria-hidden="true" /></a>
           </p>
         ) : (
@@ -164,7 +164,7 @@ function TradeDetail({ r }: { r: TradeRow }) {
           <p className={`linkcheck linkcheck--${t.linkCheck.ok ? (t.linkCheck.access === "blocked" ? "blocked" : "ok") : "bad"}`}>
             <b>Link check{t.linkCheck.at ? `, ${fmtDateTime(t.linkCheck.at)}` : ""}:</b>{" "}
             {t.linkCheck.status != null ? `HTTP ${t.linkCheck.status}. ` : ""}
-            {t.linkCheck.access === "blocked" ? "The publisher blocks automated checks but the article opens normally in a browser. " : ""}
+            {t.linkCheck.access === "blocked" ? "The publisher refuses automated checks. In a browser the page opens, but the full article may need a free login. " : ""}
             {t.linkCheck.note ?? ""}
           </p>
         )}

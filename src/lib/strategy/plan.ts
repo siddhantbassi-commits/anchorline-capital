@@ -151,6 +151,12 @@ export function headlineConflict(title: string, eventType: string): string | nul
   if (/\b(?:rejects?|rejected|turns? down|turned down|declin(?:es|ed|ing) to|refuses? to|withdraws?|withdrew|fails? to|failed to|misses?|missed|downgrad\w+|delays?|delayed|halts?|halted|suspend\w*|recall\w*|lawsuit|sues|probe|investigation|plunge\w*|tumbl\w+)\b/i.test(t)) {
     return "The headline carries negative wording (a rejection, refusal, miss, delay or probe), so a positive reading of it cannot be relied on.";
   }
+  if (/\b(?:cuts?|lowers?|slashes|trims?|reduces?)\b.{0,30}\b(?:guidance|outlook|forecast)|\bloses?\b|\bcomplete response letter\b|\bbelow (?:estimates|expectations|consensus)\b|\bdisappoint\w*|\b(?:slides?|slump\w*|sinks?|gives? up|calls? off)\b/i.test(t)) {
+    return "The headline carries negative wording (a cut, loss, miss, slide or called-off deal), so a positive reading of it cannot be relied on.";
+  }
+  if (eventType === "contract_win" && /\bsubsid\w+/i.test(t)) {
+    return "The headline is about subsidy money, which is not a contract win.";
+  }
   if (/\b(?:stock futures|futures (?:rise|fall|jump|slip|edge|drop|climb)|wall street)\b/i.test(t) && /\b(?:dow|s&p|nasdaq|bitcoin|inflation)\b/i.test(t)) {
     return "The item is a market roundup covering many stories, not an event about this company.";
   }
