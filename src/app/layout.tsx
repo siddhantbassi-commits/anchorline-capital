@@ -5,6 +5,7 @@ import { Anchor } from "lucide-react";
 import { ClockStrip } from "@/components/clock-strip";
 import { NavLinks } from "@/components/nav-links";
 import { Providers } from "@/components/providers";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { TickerTape } from "@/components/ticker-tape";
 import { getEnv } from "@/lib/env";
 import { isSampleMode } from "@/lib/sample/seed";
@@ -18,13 +19,27 @@ export const metadata: Metadata = {
   title: { default: "Anchorline Capital Pilot", template: "%s | Anchorline Capital Pilot" },
   description: "A live paper-trading pilot for Anchorline Capital: an AI system that reads public news, trades a $100,000 practice account within strict rules and explains every decision.",
 };
-export const viewport: Viewport = { themeColor: "#0B1020", colorScheme: "dark", width: "device-width", initialScale: 1 };
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f4f5f9" },
+    { media: "(prefers-color-scheme: dark)", color: "#0B1020" },
+  ],
+  colorScheme: "light dark",
+  width: "device-width",
+  initialScale: 1,
+};
+
+/** Runs before the first paint: reads the saved choice (system, light or dark), resolves it and sets data-theme on <html>, so there is no flash of the wrong theme. */
+const THEME_SCRIPT = `(function(){try{var k='anchorline-theme',p=localStorage.getItem(k);if(p!=='light'&&p!=='dark')p='system';var d=p==='system'?(window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):p,r=document.documentElement;r.dataset.theme=d;r.dataset.themePref=p;r.style.colorScheme=d}catch(e){}})();`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   const commit = getEnv().commit;
   const sample = isSampleMode();
   return (
-    <html lang="en" className={`${display.variable} ${ui.variable} ${mono.variable}`}>
+    <html lang="en" className={`${display.variable} ${ui.variable} ${mono.variable}`} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+      </head>
       <body>
         <a className="skip" href="#main">Skip to content</a>
         <Providers>
@@ -41,6 +56,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 <span className="brand__text"><span className="brand__name">Anchorline Capital</span><span className="brand__sub">Pilot</span></span>
               </Link>
               <NavLinks />
+              <ThemeToggle />
             </div>
             <div className="wrap"><ClockStrip /></div>
           </header>

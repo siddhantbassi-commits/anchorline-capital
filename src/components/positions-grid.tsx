@@ -1,14 +1,12 @@
 "use client";
 
-import { motion, useReducedMotion } from "motion/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { LiveState, PositionView } from "@/lib/views";
 import { fmtDate, fmtSignedPct, fmtSignedUsd, fmtUsd, tone } from "./format";
 import { useLiveOr } from "./providers";
 
 /** Ring showing how many of the allowed trading days are left before the position must be sold. */
 export function ExitRing({ daysLeft, maxDays }: { daysLeft: number | null; maxDays: number }) {
-  const reduce = useReducedMotion();
   const r = 26, c = 2 * Math.PI * r;
   const frac = daysLeft == null ? 0 : Math.min(1, Math.max(0, daysLeft / Math.max(1, maxDays)));
   const urgent = daysLeft != null && daysLeft <= 0;
@@ -18,8 +16,8 @@ export function ExitRing({ daysLeft, maxDays }: { daysLeft: number | null; maxDa
     <div className="ring" role="img" aria-label={daysLeft == null ? "Exit date not recorded" : urgent ? "Must be sold today" : `${daysLeft} trading day${daysLeft === 1 ? "" : "s"} left before this must be sold`}>
       <div className="ring__dial">
         <svg width="68" height="68" viewBox="0 0 68 68" aria-hidden="true">
-          <circle cx="34" cy="34" r={r} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="5" />
-          <motion.circle cx="34" cy="34" r={r} fill="none" stroke={color} strokeWidth="5" strokeLinecap="round" transform="rotate(-90 34 34)" strokeDasharray={c} initial={reduce ? false : { strokeDashoffset: c }} animate={{ strokeDashoffset: c * (1 - frac) }} transition={{ duration: 1.1, ease: [0.22, 1, 0.36, 1] }} />
+          <circle cx="34" cy="34" r={r} fill="none" className="ring__track" strokeWidth="5" />
+          <circle cx="34" cy="34" r={r} fill="none" stroke={color} strokeWidth="5" strokeLinecap="round" transform="rotate(-90 34 34)" strokeDasharray={c} className="ring__arc" style={{ "--c": c, "--to": c * (1 - frac) } as CSSProperties} />
         </svg>
         <strong className="num" aria-hidden="true">{daysLeft == null ? "\u2013" : daysLeft}</strong>
       </div>
@@ -53,9 +51,17 @@ function PositionCard({ p, maxDays }: { p: PositionView; maxDays: number }) {
       <p className={`position__px num ${flash ? `flash-${flash}` : ""}`}>{fmtUsd(p.price)}</p>
       <p className={`position__pl num tone-${t}`}>{fmtSignedUsd(p.unrealizedPl)} <span>({fmtSignedPct(p.unrealizedPct)})</span></p>
       {range && pos != null && (
-        <div className="range" aria-label={`Price ${fmtUsd(p.price)} between the stop at ${fmtUsd(range.lo)} and the target at ${fmtUsd(range.hi)}`}>
+        <div className="range" role="img" aria-label={`Price ${fmtUsd(p.price)} between the stop at ${fmtUsd(range.lo)} and the target at ${fmtUsd(range.hi)}`}>
           <div className="range__bar"><span className="range__dot" style={{ left: `${pos}%` }} /></div>
           <div className="range__ends"><span>Stop {fmtUsd(range.lo)}</span><span>Target {fmtUsd(range.hi)}</span></div>
+        </div>
+      )}
+      {p.tradingDaysLeft != null && (
+        <div className="hold-days" role="img" aria-label={`${p.tradingDaysLeft} of ${maxDays} trading days left. Bought ${p.entryDate ? fmtDate(p.entryDate) : "n/a"}, must be sold by ${p.exitBy ? fmtDate(p.exitBy) : "n/a"}.`}>
+          <div className="hold-days__bar">
+            {Array.from({ length: Math.max(1, maxDays) }, (_, i) => <span key={i} className={i < Math.max(1, maxDays) - Math.min(maxDays, Math.max(0, p.tradingDaysLeft ?? 0)) ? "is-used" : "is-left"} />)}
+          </div>
+          <div className="hold-days__ends"><span>{p.entryDate ? fmtDate(p.entryDate) : "Bought"}</span><span>Sell by {p.exitBy ? fmtDate(p.exitBy) : "n/a"}</span></div>
         </div>
       )}
       <dl className="position__facts">

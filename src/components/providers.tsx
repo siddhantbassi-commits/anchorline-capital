@@ -1,6 +1,5 @@
 "use client";
 
-import { MotionConfig } from "motion/react";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { LiveState } from "@/lib/views";
 
@@ -62,8 +61,6 @@ export function Providers({ children }: { children: ReactNode }) {
 
   const value = useMemo(() => state, [state]);
   return (
-    <MotionConfig reducedMotion="user">
-      <Ctx.Provider value={value}>{children}</Ctx.Provider>
-    </MotionConfig>
+    <Ctx.Provider value={value}>{children}</Ctx.Provider>
   );
 }

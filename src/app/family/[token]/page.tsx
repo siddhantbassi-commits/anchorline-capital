@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Info } from "lucide-react";
-import { EquityCurve } from "@/components/equity-curve";
+import { DayStrip } from "@/components/day-strip";
+import { EquityCurve } from "@/components/lazy-charts";
 import { fmtDate, fmtSignedUsd, fmtUsd, tone } from "@/components/format";
 import { FamilyHero } from "@/components/live-panels";
 import { Reveal } from "@/components/reveal";
+import { nyDate } from "@/lib/time";
 import { getFamilyView, START_EQUITY } from "@/lib/views";
 import { getData } from "../../_lib/data";
 
@@ -13,7 +15,8 @@ export const metadata: Metadata = { title: "Your family's share" };
 
 export default async function FamilyPage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
-  const v = await getFamilyView(await getData(), token);
+  const now = new Date();
+  const v = await getFamilyView(await getData(), token, now);
   if (!v) notFound();
   const share = v.family.sharePct / 100;
   const cashPct = v.live.equity > 0 ? (v.live.cash / v.live.equity) * 100 : 100;
@@ -30,6 +33,8 @@ export default async function FamilyPage({ params }: { params: Promise<{ token: 
         <header className="card__head"><h2 className="h3">Your share over time</h2></header>
         <EquityCurve points={v.curve} baseline={START_EQUITY * share} baselineLabel="Start" subject="Your family's share" height={280} />
       </Reveal>
+
+      <Reveal delay={0.12} className="card"><header className="card__head"><h2 className="h3">Day by day</h2><span className="muted small">Change in your share on each trading day</span></header><DayStrip points={v.curve} baseline={START_EQUITY * share} today={nyDate(now)} subject="Your family's share" /></Reveal>
 
       <section aria-labelledby="holds-h" className="section section--calm">
         <header className="sechead"><h2 id="holds-h">What the portfolio holds</h2><p className="sechead__lede">The whole practice portfolio, with your family&rsquo;s slice of each part.</p></header>

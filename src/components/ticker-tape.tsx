@@ -67,7 +67,8 @@ export function TickerTape() {
         <span className={`dot ${recorded ? "dot--idle" : "dot--live"}`} aria-hidden="true" />
         {recorded ? "LAST RECORDED" : "LIVE"}
       </div>
-      <div className="tape__viewport" tabIndex={0}>{body}</div>
+      <div className="tape__viewport" tabIndex={0} aria-label="Scrolling prices. Hover or focus to pause.">{body}</div>
+      {market && <div className="tape__session"><span className={`dot ${live?.market.session === "open" ? "dot--live" : "dot--idle"}`} aria-hidden="true" />{market}</div>}
     </div>
   );
 }

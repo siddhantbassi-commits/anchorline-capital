@@ -2,7 +2,7 @@
 
 import { useNow } from "./use-now";
 import { CountUp } from "./count-up";
-import { Sparkline } from "./equity-curve";
+import { Sparkline } from "./sparkline";
 import { fmtSignedPct, fmtSignedUsd, fmtUsd, tone } from "./format";
 import { useLive, useLiveOr } from "./providers";
 import type { LiveState } from "@/lib/views";

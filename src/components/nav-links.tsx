@@ -16,8 +16,9 @@ export function NavLinks() {
     <nav className="nav" aria-label="Main">
       {LINKS.map((l) => {
         const active = l.href === "/" ? path === "/" : path === l.href || path.startsWith(`${l.href}/`);
+        // Default prefetch: the page shell and its loading skeleton are fetched ahead, so a click paints at once. (prefetch={true} would also cache live figures for minutes.)
         return (
-          <Link key={l.href} href={l.href} className={`nav__link ${active ? "is-active" : ""}`} aria-current={active ? "page" : undefined}>
+          <Link key={l.href} href={l.href} prefetch="auto" className={`nav__link ${active ? "is-active" : ""}`} aria-current={active ? "page" : undefined}>
             {l.label}
           </Link>
         );

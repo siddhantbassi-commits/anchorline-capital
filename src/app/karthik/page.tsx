@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { CountUp } from "@/components/count-up";
-import { EquityCurve } from "@/components/equity-curve";
+import { AllocationCard } from "@/components/allocation";
+import { DayStrip } from "@/components/day-strip";
+import { EquityCurve } from "@/components/lazy-charts";
 import { fmtInr } from "@/components/format";
 import { AuditSection, ConditionsSection, CostSection, EmailsSection, HealthPanel, PlansSection } from "@/components/karthik-sections";
 import { KarthikKpis } from "@/components/live-panels";
@@ -8,7 +11,9 @@ import { PaceMeter } from "@/components/pace-meter";
 import { PositionsGrid } from "@/components/positions-grid";
 import { Reveal } from "@/components/reveal";
 import { SectionNav } from "@/components/section-nav";
+import { KarthikSkeleton, PageHeadSkel } from "@/components/skeletons";
 import { SessionCalendar } from "@/components/session-calendar";
+import { TradeTimeline } from "@/components/trade-timeline";
 import { TradesTable, type AnyRow } from "@/components/trades-table";
 import { TrustGauge, TrustMoves } from "@/components/trust-gauge";
 import { currentConditions } from "@/lib/store";
@@ -53,7 +58,7 @@ function Head({ id, title, lede }: { id: string; title: string; lede?: string })
   );
 }
 
-export default async function KarthikPage() {
+async function KarthikBody() {
   const now = new Date();
   const db = await getData();
   const [v, cond] = await Promise.all([getKarthikView(db, now), currentConditions(db, now)]);
@@ -67,15 +72,7 @@ export default async function KarthikPage() {
   ];
 
   return (
-    <div className="wrap page">
-      <Reveal className="pagehead">
-        <p className="eyebrow">For Karthik, investment head</p>
-        <h1>The full picture</h1>
-        <p className="lede">Every trade with its written reason and the news behind it, what the system costs to run, how the sources are earning trust, and every email and rule change on the record.</p>
-      </Reveal>
-
-      <SectionNav items={NAV} />
-
+    <>
       <section id="overview" className="section" aria-labelledby="overview-h">
         <Head id="overview" title="Overview" />
         <KarthikKpis
@@ -84,20 +81,32 @@ export default async function KarthikPage() {
           costValue={latestCost ? <><CountUp value={latestCost.totalUsd} kind="usd4" duration={0.9} /> <span className="muted small">{fmtInr(latestCost.totalInr)}</span></> : <span className="muted">No calls yet</span>}
         />
         <div className="split">
-          <div className="card chart-card">
-            <header className="card__head"><h3>Portfolio value over time</h3><span className="muted small">Hover, touch or use the arrow keys to read a point</span></header>
-            <EquityCurve points={v.curve} baseline={START_EQUITY} baselineLabel="Start" />
+          <div className="stack">
+            <div className="card chart-card">
+              <header className="card__head"><h3>Portfolio value over time</h3><span className="muted small">Hover, touch or use the arrow keys to read a point</span></header>
+              <EquityCurve points={v.curve} baseline={START_EQUITY} baselineLabel="Start" height={320} />
+            </div>
+            <div className="card"><header className="card__head"><h3>Day by day</h3><span className="muted small">Change in portfolio value per trading day</span></header><DayStrip points={v.curve} baseline={START_EQUITY} today={today} /></div>
           </div>
           <div className="stack">
             <div className="card"><header className="card__head"><h3>Pace toward the target</h3></header><PaceMeter pace={v.pace} /></div>
             <div className="card"><header className="card__head"><h3>Sessions</h3></header><SessionCalendar pilotStart={v.pace.pilotStart} pilotEnd={v.pace.pilotEnd} today={today} trades={v.trades} plans={v.plans} /></div>
           </div>
         </div>
-        <HealthPanel h={v.health} now={now} />
+        <div className="split split--even">
+          <div className="card"><header className="card__head"><h3>Where the money sits</h3><span className="muted small">Weight of each holding against the cap</span></header><AllocationCard initial={v.live} capPct={cond.params.maxPositionPct} /></div>
+          <HealthPanel h={v.health} now={now} />
+        </div>
       </section>
 
       <section id="trades" className="section" aria-labelledby="trades-h">
         <Head id="trades" title="Trades" lede="Select any row to read the full reason, the sentence from the article, the source and how much we trusted it at the time." />
+        {hasTraded && (
+          <div className="card timeline-card">
+            <header className="card__head"><h3>Trade timeline</h3><span className="muted small">From the day each trade was bought to the day it was sold</span></header>
+            <TradeTimeline trades={v.trades} now={now} />
+          </div>
+        )}
         <TradesTable rows={rows} hasEverTraded={hasTraded} />
       </section>
 
@@ -137,6 +146,24 @@ export default async function KarthikPage() {
         <Head id="audit" title="Audit trail" lede="An append-only record of what the system did and why. Newest first." />
         <AuditSection audit={v.audit} />
       </section>
+    </>
+  );
+}
+
+export default function KarthikPage() {
+  return (
+    <div className="wrap page">
+      <Reveal className="pagehead">
+        <p className="eyebrow">For Karthik, investment head</p>
+        <h1>The full picture</h1>
+        <p className="lede">Every trade with its written reason and the news behind it, what the system costs to run, how the sources are earning trust, and every email and rule change on the record.</p>
+      </Reveal>
+
+      <SectionNav items={NAV} />
+
+      <Suspense fallback={<section className="section" aria-label="Loading"><KarthikSkeleton /></section>}>
+        <KarthikBody />
+      </Suspense>
     </div>
   );
 }

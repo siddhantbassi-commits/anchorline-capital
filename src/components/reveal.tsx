@@ -1,14 +1,11 @@
-"use client";
+import type { CSSProperties, ReactNode } from "react";
 
-import { motion } from "motion/react";
-import type { ReactNode } from "react";
-
-/** Staggered entrance: a short rise and fade. `delay` is in seconds; lists pass index * 0.06. */
+/** Staggered entrance: a short rise and fade, done in CSS so it costs no JavaScript. `delay` is in seconds; lists pass index * 0.06. Reduced motion is handled globally. */
 export function Reveal({ children, delay = 0, className, as = "div" }: { children: ReactNode; delay?: number; className?: string; as?: "div" | "section" | "li" | "article" }) {
-  const M = motion[as];
+  const Tag = as;
   return (
-    <M className={className} initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.55, delay: Math.min(delay, 0.7), ease: [0.22, 1, 0.36, 1] }}>
+    <Tag className={`rise ${className ?? ""}`.trim()} style={{ "--d": `${Math.min(delay, 0.7)}s` } as CSSProperties}>
       {children}
-    </M>
+    </Tag>
   );
 }

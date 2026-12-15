@@ -1,15 +1,13 @@
-"use client";
-
-import { motion, useReducedMotion } from "motion/react";
+import type { CSSProperties } from "react";
 import type { SourceView, TrustMove } from "@/lib/views";
 import { fmtDateTime } from "./format";
 
 const pct = (v: number): string => `${Math.round(v * 100)}%`;
 
-/** One source: a trust bar with a hollow marker for where it started and a solid one for where it is now. */
+/** One source: a trust bar with a hollow marker for where it started and a solid one for where it is now. The fill glides from the starting value to the current one (and again whenever trust moves). */
 export function TrustGauge({ s }: { s: SourceView }) {
-  const reduce = useReducedMotion();
   const moved = Math.round((s.trust - s.priorTrust) * 100);
+  const vars = { "--prior": `${s.priorTrust * 100}%`, "--now": `${s.trust * 100}%` } as CSSProperties;
   return (
     <article className="card source">
       <header className="source__head">
@@ -21,15 +19,15 @@ export function TrustGauge({ s }: { s: SourceView }) {
           {s.lastFetchOk === false ? "Last fetch failed" : s.lastFetchOk ? "Feed healthy" : "Not fetched yet"}
         </span>
       </header>
-      <div className="gauge" role="img" aria-label={`Trust ${pct(s.trust)}, started at ${pct(s.priorTrust)}`}>
+      <div className="gauge" role="img" aria-label={`Trust ${pct(s.trust)}, started at ${pct(s.priorTrust)}`} style={vars}>
         <div className="gauge__track">
-          <motion.div className="gauge__fill" initial={reduce ? false : { width: `${s.priorTrust * 100}%` }} animate={{ width: `${s.trust * 100}%` }} transition={{ duration: 1.1, ease: [0.22, 1, 0.36, 1] }} />
-          <span className="gauge__prior" style={{ left: `${s.priorTrust * 100}%` }} title={`Started at ${pct(s.priorTrust)}`} />
-          <span className="gauge__now" style={{ left: `${s.trust * 100}%` }} />
+          <div className="gauge__fill" />
+          <span className="gauge__prior" title={`Started at ${pct(s.priorTrust)}`} />
+          <span className="gauge__now" />
         </div>
         <div className="gauge__legend">
           <span>Before <strong className="num">{pct(s.priorTrust)}</strong></span>
-          <span className={moved > 0 ? "tone-gain" : moved < 0 ? "tone-loss" : ""}>{moved === 0 ? "unchanged" : `${moved > 0 ? "+" : "−"}${Math.abs(moved)} pts`}</span>
+          <span className={moved > 0 ? "tone-gain" : moved < 0 ? "tone-loss" : ""}>{moved === 0 ? "unchanged" : `${moved > 0 ? "▲ +" : "▼ −"}${Math.abs(moved)} pts`}</span>
           <span>Now <strong className="num">{pct(s.trust)}</strong></span>
         </div>
       </div>

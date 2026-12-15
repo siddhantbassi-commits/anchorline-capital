@@ -1,6 +1,5 @@
 "use client";
 
-import { motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { CurvePoint } from "@/lib/views";
 import { fmtDate, fmtDateTime, fmtSignedPct, fmtSignedUsd, fmtUsd } from "./format";
@@ -27,7 +26,6 @@ interface Props {
 
 /** Hand-written SVG equity curve: gradient area, drawn-in line, dashed baseline, hover / touch / keyboard crosshair. */
 export function EquityCurve({ points, baseline, baselineLabel = "Start", height = 300, subject = "Portfolio value" }: Props) {
-  const reduce = useReducedMotion();
   const gid = useId().replace(/:/g, "");
   const box = useRef<HTMLDivElement>(null);
   const [w, setW] = useState(0);
@@ -138,6 +136,8 @@ export function EquityCurve({ points, baseline, baselineLabel = "Start", height 
                   <stop offset="100%" stopColor={color} stopOpacity="0" />
                 </linearGradient>
               </defs>
+              <rect x={m.l} y={m.t} width={iw} height={Math.max(0, geo.y(baseline) - m.t)} className="curve__above" />
+              <rect x={m.l} y={geo.y(baseline)} width={iw} height={Math.max(0, m.t + ih - geo.y(baseline))} className="curve__below" />
               {geo.ticks.map((t) => (
                 <g key={t}>
                   <line x1={m.l} x2={w - m.r} y1={geo.y(t)} y2={geo.y(t)} className="curve__grid" />
@@ -145,11 +145,11 @@ export function EquityCurve({ points, baseline, baselineLabel = "Start", height 
                 </g>
               ))}
               {geo.firsts.map((i) => <line key={`d${i}`} x1={geo.x(i)} x2={geo.x(i)} y1={m.t} y2={m.t + ih} className="curve__day" />)}
-              {geo.labels.map((i) => <text key={`l${i}`} x={geo.x(i)} y={height - 8} textAnchor="middle" className="curve__tick">{fmtDate(points[i].ts)}</text>)}
-              <motion.path d={geo.area} fill={`url(#g${gid})`} initial={reduce ? false : { opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.9, delay: reduce ? 0 : 0.7 }} />
+              {geo.labels.map((i) => <text key={`l${i}`} x={geo.x(i)} y={height - 8} textAnchor={geo.x(i) > w - 28 ? "end" : "middle"} className="curve__tick">{fmtDate(points[i].ts)}</text>)}
+              <path d={geo.area} fill={`url(#g${gid})`} className="fade-in fade-in--late" />
               <line x1={m.l} x2={w - m.r} y1={geo.y(baseline)} y2={geo.y(baseline)} className="curve__base" />
               <text x={w - m.r} y={geo.y(baseline) - 6} textAnchor="end" className="curve__baseLabel">{baselineLabel} {fmtUsd(baseline, 0)}</text>
-              <motion.path d={geo.line} fill="none" stroke={color} strokeWidth="2.25" strokeLinejoin="round" strokeLinecap="round" initial={reduce ? false : { pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ duration: 1.5, ease: [0.22, 1, 0.36, 1] }} />
+              <path d={geo.line} fill="none" stroke={color} strokeWidth="2.25" strokeLinejoin="round" strokeLinecap="round" pathLength={1} className="draw draw--slow" />
               {ap && (
                 <g>
                   <line x1={geo.x(active as number)} x2={geo.x(active as number)} y1={m.t} y2={m.t + ih} className="curve__cross" />
@@ -171,19 +171,5 @@ export function EquityCurve({ points, baseline, baselineLabel = "Start", height 
         )
       )}
     </div>
-  );
-}
-
-/** A tiny line with no axes, for stat tiles. */
-export function Sparkline({ values, width = 110, height = 34, tone = "gain" }: { values: number[]; width?: number; height?: number; tone?: "gain" | "loss" | "brass" }) {
-  const reduce = useReducedMotion();
-  if (values.length < 2) return null;
-  const lo = Math.min(...values), hi = Math.max(...values), span = hi - lo || 1;
-  const d = values.map((v, i) => `${i ? "L" : "M"}${((i / (values.length - 1)) * (width - 4) + 2).toFixed(1)} ${(height - 3 - ((v - lo) / span) * (height - 6)).toFixed(1)}`).join(" ");
-  const c = tone === "gain" ? "var(--gain)" : tone === "loss" ? "var(--loss)" : "var(--brass)";
-  return (
-    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden="true" className="spark">
-      <motion.path d={d} fill="none" stroke={c} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" initial={reduce ? false : { pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ duration: 1.1, ease: "easeOut" }} />
-    </svg>
   );
 }

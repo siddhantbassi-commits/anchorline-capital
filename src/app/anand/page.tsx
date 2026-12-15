@@ -1,10 +1,14 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { AnandHero } from "@/components/live-panels";
 import { CountUp } from "@/components/count-up";
-import { EquityCurve } from "@/components/equity-curve";
+import { DayStrip } from "@/components/day-strip";
+import { EquityCurve } from "@/components/lazy-charts";
 import { fmtDate, fmtSignedPct, fmtSignedUsd, fmtUsd, firstSentence, tone } from "@/components/format";
 import { PaceMeter } from "@/components/pace-meter";
 import { Reveal } from "@/components/reveal";
+import { AnandSkeleton } from "@/components/skeletons";
+import { nyDate } from "@/lib/time";
 import { getAnandView, START_EQUITY, type TradeView } from "@/lib/views";
 import { getData } from "../_lib/data";
 
@@ -39,17 +43,30 @@ function Tile({ label, children, sub }: { label: string; children: React.ReactNo
   );
 }
 
-export default async function AnandPage() {
-  const v = await getAnandView(await getData());
-  const best = v.bestTrade, worst = v.worstTrade;
+export default function AnandPage() {
   return (
     <div className="wrap page page--calm">
+      <Suspense fallback={<AnandSkeleton />}>
+        <AnandBody />
+      </Suspense>
+    </div>
+  );
+}
+
+async function AnandBody() {
+  const now = new Date();
+  const v = await getAnandView(await getData(), now);
+  const best = v.bestTrade, worst = v.worstTrade;
+  return (
+    <>
       <Reveal><AnandHero initial={v.live} headline={v.headline} completed={v.pace.completed} open={v.pace.open} /></Reveal>
 
       <Reveal delay={0.1} className="card chart-card chart-card--calm">
         <header className="card__head"><h2 className="h3">How the portfolio has moved</h2></header>
         <EquityCurve points={v.curve} baseline={START_EQUITY} baselineLabel="Start" height={320} />
       </Reveal>
+
+      <Reveal delay={0.12} className="card"><header className="card__head"><h2 className="h3">Day by day</h2><span className="muted small">Change in portfolio value on each trading day</span></header><DayStrip points={v.curve} baseline={START_EQUITY} today={nyDate(now)} /></Reveal>
 
       <div className="tiles">
         <Reveal delay={0.15}>
@@ -91,6 +108,6 @@ export default async function AnandPage() {
         )}
       </section>
       <p className="muted small center">Total portfolio value {fmtUsd(v.live.equity, 0)}. Practice money only.</p>
-    </div>
+    </>
   );
 }
