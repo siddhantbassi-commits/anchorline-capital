@@ -218,6 +218,7 @@ describe("built-in self-check in the health alerts", () => {
   it("says nothing before the events are due, and names each missed event once they are", async () => {
     const { getHealth } = await import("@/lib/views");
     const early = await getHealth(db, new Date("2026-12-16T12:00:00Z")); // 07:00 NY Wed
+    expect((await getHealth(db, new Date("2026-12-15T16:00:00Z"))).alerts.join(" ")).not.toMatch(/pre-open review/); // the review did not exist yet on 15 Dec
     expect(early.alerts.filter((a) => /plan|pre-open|not sent at the open|resting stop/.test(a))).toEqual([]);
     const late = await getHealth(db, new Date("2026-12-16T15:30:00Z")); // 10:30 NY Wed, nothing has happened
     expect(late.alerts.join(" | ")).toMatch(/No plan exists for today/);

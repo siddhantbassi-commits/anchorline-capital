@@ -531,7 +531,8 @@ export async function getHealth(q: Queryable, at: Date = new Date()): Promise<He
   if (inPilot) {
     const count = async (sql: string, params: unknown[] = []): Promise<number> => n((await q.query<{ c: number }>(sql, params))[0]?.c);
     if (minute >= 8 * 60 + 50 && minute < 16 * 60 && (await count("select count(*)::int c from anchor.plans where trade_date = $1", [today])) === 0) alerts.push("No plan exists for today (not even a quiet-day plan).");
-    if (minute >= 9 * 60 + 40 && minute < 16 * 60 && (await count("select count(*)::int c from anchor.job_runs where job = 'preopen' and key = $1 and finished_at is not null", [today])) === 0) alerts.push("The 9:20 AM pre-open review has not run today.");
+    // The review was added on 16 Dec, so the first day it can be expected is that day.
+    if (today >= "2026-12-16" && minute >= 9 * 60 + 40 && minute < 16 * 60 && (await count("select count(*)::int c from anchor.job_runs where job = 'preopen' and key = $1 and finished_at is not null", [today])) === 0) alerts.push("The 9:20 AM pre-open review has not run today.");
     if (minute >= 9 * 60 + 50 && minute < 16 * 60) {
       const left = await count("select count(*)::int c from anchor.trades t join anchor.plans p on p.id = t.plan_id where t.status = 'planned' and p.trade_date = $1", [today]);
       if (left > 0) alerts.push(`${left} planned trade${left > 1 ? "s were" : " was"} not sent at the open and ${left > 1 ? "are" : "is"} still waiting.`);
