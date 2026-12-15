@@ -7,13 +7,13 @@ import { nameMatches } from "../news/text";
 import { audit, currentConditions, iso, n } from "../store";
 import { addTradingDays, fmtIst, fmtNy, isTradingDay, nextTradingDay, nyDate, nyParts, tradingDaysBetween } from "../time";
 import type { Conditions } from "./conditions";
-import { computeExitBy } from "./exits";
+import { computeExitBy, PACE_DEADLINE } from "./exits";
 import { sizeEntry, type PortfolioState } from "./risk";
 import { effectiveMinScore, EVENT_PRIORS, scoreCandidate, trustOf } from "./score";
 
 /** The number of completed trades the committee needs, and the last day we promise to have reached it by (the safe reading of the window). */
 export const TARGET_TRADES = 20;
-export const PACE_DEADLINE = "2026-12-18";
+export { PACE_DEADLINE };
 
 export const EVENT_LABEL: Record<string, string> = {
   guidance_raise: "a raised outlook or guidance",
@@ -79,9 +79,9 @@ export async function loadCandidates(q: Queryable, now: Date): Promise<Candidate
      join anchor.news_items nw on nw.id = e.news_id
      join anchor.sources s on s.id = nw.source_id
      where e.direction = 'up' and e.ticker is not null and e.event_type <> 'negative' and e.event_type <> 'none'
-       and coalesce(nw.published_at, nw.fetched_at) > $1
+       and nw.published_at is not null and nw.published_at > $1
        and not exists (select 1 from anchor.trades t where t.event_id = e.id or t.news_id = e.news_id)
-     order by coalesce(nw.published_at, nw.fetched_at) desc limit 250`,
+     order by nw.published_at desc limit 250`,
     [new Date(now.getTime() - 40 * 3600_000).toISOString()],
   );
   return rows.map((r) => {
@@ -203,7 +203,6 @@ export async function buildPlan(q: Queryable, broker: Broker, now: Date, opts: {
       why("A stronger item for the same stock was already considered.");
       continue;
     }
-    seen.add(x.ticker);
     if (x.skip) {
       why(x.skip);
       continue;
@@ -246,6 +245,7 @@ export async function buildPlan(q: Queryable, broker: Broker, now: Date, opts: {
     }
     const px = (x.price as number) * 1.003;
     const exitBy = computeExitBy(tradeDate, c.maxHoldTradingDays);
+    seen.add(x.ticker);
     chosen.push({ c: x, qty: sz.qty, notional: sz.notional, stop: Math.round(px * (1 - c.stopLossPct / 100) * 100) / 100, target: Math.round(px * (1 + c.takeProfitPct / 100) * 100) / 100, exitBy, verify: v.note });
     port.cash -= sz.notional;
     port.newTradesToday += 1;

@@ -242,7 +242,18 @@ export function marketInfo(now: Date): MarketInfo {
   return { session: c.session, tradingDay: c.tradingDay, nyTime: fmtNy(now), istTime: fmtIst(now), minutesToChange: c.minutes, nextOpenIso: c.nextOpenUtc.toISOString(), label };
 }
 
-export async function getLive(q: Queryable, now = new Date()): Promise<LiveState> {
+let liveCache: { q: Queryable; at: number; value: LiveState } | null = null;
+
+/** Many open tabs must not each call the broker: the live state is shared for a few seconds. (A caller that passes its own clock, such as a test, always gets a fresh read.) */
+export async function getLive(q: Queryable, now?: Date): Promise<LiveState> {
+  if (now) return computeLive(q, now);
+  if (liveCache && liveCache.q === q && Date.now() - liveCache.at < 8_000) return liveCache.value;
+  const value = await computeLive(q, new Date());
+  liveCache = { q, at: Date.now(), value };
+  return value;
+}
+
+async function computeLive(q: Queryable, now: Date): Promise<LiveState> {
   const market = marketInfo(now);
   const open = await q.query<Row>("select id, ticker, company, qty, entry_at, entry_price, exit_by, stop_price, target_price from anchor.trades where status in ('open','closing') order by entry_at");
   const closedPnl = n((await q.query<{ s: number }>("select coalesce(sum(pnl),0) as s from anchor.trades where status = 'closed'"))[0]?.s);
@@ -358,7 +369,7 @@ export async function getPace(q: Queryable, now = new Date()): Promise<PaceView>
   const today = nyDate(now);
   const left = today > PACE_DEADLINE ? 0 : Math.max(0, tradingDaysBetween(today, PACE_DEADLINE) + 1);
   const need = Math.max(0, TARGET_TRADES - c - o);
-  return { completed: c, open: o, target: TARGET_TRADES, deadline: PACE_DEADLINE, sessionsLeft: left, onTrack: need === 0 || (left > 0 && need / left <= 8), pilotStart: env.pilotStart, pilotEnd: env.pilotEnd };
+  return { completed: c, open: o, target: TARGET_TRADES, deadline: PACE_DEADLINE, sessionsLeft: left, onTrack: need === 0 || (left > 0 && need / left <= 5), pilotStart: env.pilotStart, pilotEnd: env.pilotEnd };
 }
 
 export async function getSources(q: Queryable): Promise<SourceView[]> {

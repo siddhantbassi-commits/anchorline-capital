@@ -34,7 +34,9 @@ describe("trading calendar", () => {
 describe("hold limit", () => {
   it("counts the entry day as day one", () => {
     expect(computeExitBy("2026-12-15", 3)).toBe("2026-12-17");
-    expect(computeExitBy("2026-12-17", 3)).toBe("2026-12-21");
+    expect(computeExitBy("2026-12-17", 3)).toBe("2026-12-18"); // a Thursday buy would run to Monday: it is sold by the Friday pace deadline instead (still within 3 days)
+    expect(computeExitBy("2026-12-18", 3)).toBe("2026-12-22"); // Friday entry: day 1 Fri, day 2 Mon, day 3 Tue
+    expect(computeExitBy("2026-12-22", 3)).toBe("2026-12-24");
     expect(computeExitBy("2026-12-15", 1)).toBe("2026-12-15");
   });
   const t = { ticker: "A", entryDate: "2026-12-15", exitBy: "2026-12-17", entryPrice: 100, stopPrice: 96.5, targetPrice: 105 };

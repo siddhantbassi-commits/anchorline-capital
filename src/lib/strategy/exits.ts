@@ -1,8 +1,12 @@
 import { addTradingDays, nyDate, nyParts, tradingDaysBetween } from "../time";
 
+/** The date by which the pilot wants 20 completed trades. Positions bought before it that would otherwise run past it are sold by it (still within the three-day limit). */
+export const PACE_DEADLINE = "2026-12-18";
+
 /** The last trading day a position may be held: the entry day counts as day one, so a 3-day limit means entry + 2 trading days. */
 export function computeExitBy(entryDate: string, maxHoldTradingDays: number): string {
-  return addTradingDays(entryDate, Math.max(1, maxHoldTradingDays) - 1);
+  const normal = addTradingDays(entryDate, Math.max(1, maxHoldTradingDays) - 1);
+  return entryDate < PACE_DEADLINE && normal > PACE_DEADLINE ? PACE_DEADLINE : normal;
 }
 
 export interface OpenTradeView {

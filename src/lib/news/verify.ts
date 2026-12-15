@@ -13,7 +13,7 @@ export interface VerifyResult {
 }
 
 /** Publishers that answer automated requests with 401/403/429 but whose article links open normally in a browser. */
-const BOT_BLOCKED_OK = /(^|\.)(reuters|wsj|bloomberg|ft|cnbc|marketwatch|barrons|benzinga|seekingalpha|investing|fool|nasdaq|thestreet|investors|businessinsider|forbes|sec|prnewswire|businesswire|globenewswire|yahoo|zacks|tipranks|stocktwits|247wallst|morningstar|apnews|axios|techcrunch|theinformation)\.com$/i;
+const BOT_BLOCKED_OK = /(^|\.)(reuters|wsj|bloomberg|ft|cnbc|marketwatch|barrons|benzinga|seekingalpha|investing|fool|nasdaq|thestreet|investors|businessinsider|forbes|sec|prnewswire|businesswire|globenewswire|accesswire|newsfilecorp|yahoo|zacks|tipranks|stocktwits|247wallst|morningstar|apnews|axios|techcrunch|theinformation|marketscreener|stocktitan|marketbeat|insidermonkey|barchart|gurufocus|investopedia|kiplinger|fortune|nytimes|washingtonpost|theglobeandmail|moomoo|simplywall|investorplace|finimize|ainvest|benzinga|streetinsider|tradingview|fxstreet|leggmason|natlawreview|cleantechnica|electrek|techcrunch|theverge|wired|engadget|variety|hollywoodreporter|deadline|espn)\.(com|co|net|org|st|io)$/i;
 
 /** Pages that list many stories or quote a stock, not one article. */
 const GENERIC_URL = /\/(?:stock|stocks|quote|quotes|symbol|aktien|aktie|markets\/quote|newsroom|newsroom\/industry|topic|tag|tags|category|search)(?:\/|\?|$)/i;
@@ -40,8 +40,9 @@ export async function verifyUrl(url: string, title: string, ticker: string | nul
     }
     const finalUrl = r.url || url;
     if ([401, 403, 429, 999].includes(r.status)) {
-      // A bot block is not evidence the page is gone. Generic stock pages are still refused; the note says the content could not be checked.
+      // A bot block is not evidence the page is gone, but only publishers we recognise get that benefit of the doubt.
       if (GENERIC_URL.test(new URL(finalUrl).pathname)) return { ok: false, status: r.status, finalUrl, note: "The link goes to a general stock or newsroom page, not to the article." };
+      if (!BOT_BLOCKED_OK.test(new URL(finalUrl).hostname) && !BOT_BLOCKED_OK.test(host)) return { ok: false, status: r.status, finalUrl, note: `HTTP ${r.status} and the publisher is not one we recognise, so the article could not be confirmed.` };
       return { ok: true, status: r.status, finalUrl, note: `The publisher blocks automated checks (HTTP ${r.status}), so the page content could not be compared; the link is the publisher's own article address from the news feed.` };
     }
     if (r.status < 200 || r.status >= 300) return { ok: false, status: r.status, finalUrl, note: `HTTP ${r.status}.` };

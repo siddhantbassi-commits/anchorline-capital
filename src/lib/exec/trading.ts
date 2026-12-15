@@ -64,6 +64,10 @@ export interface ExecReport {
 export async function executePlan(q: Queryable, broker: Broker, now: Date): Promise<ExecReport> {
   const env = getEnv();
   const rep: ExecReport = { placed: 0, skipped: [] };
+  if (env.tradingMode === "dry-run") {
+    await audit(q, "execute", "TRADING_MODE is dry-run: planned trades were not sent to the broker.");
+    return rep;
+  }
   const today = nyDate(now);
   const planned = await q.query<Row>("select t.* from anchor.trades t join anchor.plans p on p.id = t.plan_id where t.status = 'planned' and p.trade_date = $1 order by t.score desc nulls last, t.id", [today]);
   if (planned.length === 0) return rep;
@@ -119,8 +123,18 @@ export async function executePlan(q: Queryable, broker: Broker, now: Date): Prom
       continue;
     }
     const qty = Math.min(sz.qty, t.qty > 0 ? Math.max(t.qty, 1) : sz.qty);
+    const cid = `al-${t.id}-buy`;
     try {
-      const o = await broker.submitOrder({ symbol: t.ticker, side: "buy", qty, type: "market", timeInForce: "day", clientOrderId: `al-${t.id}-buy` });
+      // If an earlier pass already sent this order (a crash between sending and saving), adopt it instead of sending again.
+      const existing = await broker.getOrderByClientId(cid).catch(() => null);
+      if (existing) {
+        await recordOrder(q, t.id, existing);
+        await q.query("update anchor.trades set status = 'submitted', entry_order_id = $2, qty = $3, updated_at = now() where id = $1", [t.id, existing.id, existing.qty || qty]);
+        await audit(q, "order", `Adopted the buy order already sent for ${t.ticker} (order ${existing.id}).`, { tradeId: t.id });
+        rep.placed++;
+        continue;
+      }
+      const o = await broker.submitOrder({ symbol: t.ticker, side: "buy", qty, type: "market", timeInForce: "day", clientOrderId: cid });
       await recordOrder(q, t.id, o);
       await q.query("update anchor.trades set status = 'submitted', entry_order_id = $2, qty = $3, updated_at = now() where id = $1", [t.id, o.id, qty]);
       port.cash -= qty * s.price * 1.003;
@@ -131,7 +145,17 @@ export async function executePlan(q: Queryable, broker: Broker, now: Date): Prom
       rep.placed++;
       await audit(q, "order", `Buy ${qty} ${t.ticker} submitted (order ${o.id})`, { tradeId: t.id });
     } catch (e) {
-      await fail(`The broker refused the order: ${e instanceof Error ? e.message.slice(0, 200) : String(e)}`, "failed");
+      const msg = e instanceof Error ? e.message : String(e);
+      // A duplicate-id refusal means the order exists: adopt it. Any other refusal is final for this trade.
+      const dup = /client_order_id|already exists|must be unique/i.test(msg) ? await broker.getOrderByClientId(cid).catch(() => null) : null;
+      if (dup) {
+        await recordOrder(q, t.id, dup);
+        await q.query("update anchor.trades set status = 'submitted', entry_order_id = $2, qty = $3, updated_at = now() where id = $1", [t.id, dup.id, dup.qty || qty]);
+        await audit(q, "order", `Adopted the buy order already sent for ${t.ticker} (order ${dup.id}).`, { tradeId: t.id });
+        rep.placed++;
+      } else {
+        await fail(`The broker refused the order: ${msg.slice(0, 200)}`, "failed");
+      }
     }
   }
   await q.query("update anchor.plans set status = 'done' where trade_date = $1 and status = 'planned'", [today]);
@@ -220,24 +244,46 @@ async function closeRecord(q: Queryable, t: TradeRow, o: BrokerOrder, reason: st
   await audit(q, "close", `Sold ${t.qty} ${t.ticker} at $${exitPrice.toFixed(2)} (${reason}); result ${pnl >= 0 ? "+" : ""}$${pnl.toFixed(2)} (${ret.toFixed(2)}%). ${detail}`, { tradeId: t.id });
 }
 
+/** Cancels a trade's resting stop and waits until it is really gone. Returns "gone", "filled" (it triggered meanwhile) or "still_live". */
+async function cancelStop(q: Queryable, broker: Broker, t: TradeRow): Promise<"gone" | "filled" | "still_live"> {
+  if (!t.protectiveOrderId) return "gone";
+  try {
+    await broker.cancelOrder(t.protectiveOrderId);
+  } catch {
+    // fall through: we check its real state below
+  }
+  for (let i = 0; i < 6; i++) {
+    const so = await broker.getOrder(t.protectiveOrderId).catch(() => null);
+    if (!so || ["canceled", "expired"].includes(so.status)) return "gone";
+    if (so.status === "filled" && so.filledAvgPrice != null) {
+      await closeRecord(q, t, so, "stop_loss", "The resting stop filled while we were exiting.");
+      return "filled";
+    }
+    await sleep(400);
+  }
+  return "still_live";
+}
+
+/** Puts a fresh resting stop under the shares still held (after a trim). */
+async function placeStop(q: Queryable, broker: Broker, t: TradeRow, qty: number): Promise<void> {
+  if (!(qty > 0) || t.stopPrice == null) return;
+  try {
+    const so = await broker.submitOrder({ symbol: t.ticker, side: "sell", qty, type: "stop", timeInForce: "gtc", stopPrice: t.stopPrice, clientOrderId: `al-${t.id}-stop-${Date.now()}` });
+    await recordOrder(q, t.id, so);
+    await q.query("update anchor.trades set protective_order_id = $2 where id = $1", [t.id, so.id]);
+  } catch (e) {
+    await audit(q, "order", `Could not re-place the stop for ${t.ticker}: ${e instanceof Error ? e.message.slice(0, 160) : String(e)}. The monitor still enforces it.`);
+  }
+}
+
 /** Sells a position now: cancels its resting stop first (shares held for an order cannot be sold), then sends a market sell. */
 export async function closeTrade(q: Queryable, broker: Broker, t: TradeRow, reason: string, detail: string): Promise<boolean> {
   if (t.protectiveOrderId) {
-    try {
-      await broker.cancelOrder(t.protectiveOrderId);
-      for (let i = 0; i < 6; i++) {
-        const so = await broker.getOrder(t.protectiveOrderId);
-        if (!so || ["canceled", "expired", "filled"].includes(so.status)) {
-          if (so?.status === "filled" && so.filledAvgPrice != null) {
-            await closeRecord(q, t, so, "stop_loss", "The resting stop filled while we were exiting.");
-            return true;
-          }
-          break;
-        }
-        await sleep(400);
-      }
-    } catch {
-      // carry on: if the stop is still live the sell will be refused and retried next minute
+    const gone = await cancelStop(q, broker, t);
+    if (gone === "filled") return true;
+    if (gone === "still_live") {
+      await audit(q, "order", `The resting stop for ${t.ticker} could not be cancelled yet, so the sell is held back and will be retried next minute.`);
+      return false;
     }
   }
   const positions = await broker.positions();
@@ -251,7 +297,7 @@ export async function closeTrade(q: Queryable, broker: Broker, t: TradeRow, reas
   const qty = Math.min(t.qty, held.qty);
   try {
     // Never send a second sell for shares that already have a sell order working: that could turn into a short sale.
-    const working = (await broker.listOrders({ status: "open" })).filter((o) => o.symbol.toUpperCase() === t.ticker.toUpperCase() && o.side === "sell");
+    const working = (await broker.listOrders({ status: "open" })).filter((o) => o.symbol.toUpperCase() === t.ticker.toUpperCase() && o.side === "sell" && o.id !== t.protectiveOrderId);
     if (working.length > 0) {
       await q.query("update anchor.trades set status = 'closing', exit_order_id = coalesce(exit_order_id, $2), exit_reason = coalesce(exit_reason, $3), updated_at = now() where id = $1", [t.id, working[0].id, reason]);
       await audit(q, "order", `A sell for ${t.ticker} is already working (order ${working[0].id}); not sending another.`);
@@ -283,16 +329,32 @@ export async function monitor(q: Queryable, broker: Broker, now: Date): Promise<
       if (await closeTrade(q, broker, t, v.reason, v.detail)) rep.exits++;
     }
   }
-  // Drift over the cap: trim back. Recorded as an audit line; the trade stays open with fewer shares.
+  // Positions over the cap (the cap may have just been lowered by email, or the price drifted): trim them back.
+  // The resting stop reserves the shares, so it is cancelled first, the surplus sold, and a new stop placed for the rest.
   const acct = await broker.account();
   const pos = await broker.positions();
   for (const tr of trimsNeeded(pos.map((p) => ({ ticker: p.symbol.toUpperCase(), qty: p.qty, marketValue: p.marketValue })), acct.equity, cond.params)) {
+    const tradeRow = (await tradesByStatus(q, ["open"])).find((x) => x.ticker.toUpperCase() === tr.ticker);
     try {
+      if (tradeRow?.protectiveOrderId) {
+        const g = await cancelStop(q, broker, tradeRow);
+        if (g === "still_live") {
+          await audit(q, "order", `Trim of ${tr.ticker} waits: its stop could not be cancelled yet.`);
+          continue;
+        }
+        if (g === "filled") continue;
+      }
       await broker.submitOrder({ symbol: tr.ticker, side: "sell", qty: tr.sellQty, type: "market", timeInForce: "day", clientOrderId: `al-trim-${tr.ticker}-${Date.now()}` });
-      await audit(q, "order", `${tr.ticker} drifted to ${tr.shareNow.toFixed(1)}% of the portfolio; trimmed ${tr.sellQty} shares to respect the cap.`);
+      await audit(q, "order", `${tr.ticker} was ${tr.shareNow.toFixed(1)}% of the portfolio, over the ${cond.params.maxPositionPct}% cap; sold ${tr.sellQty} shares to respect it.`);
       rep.trims++;
+      if (tradeRow) {
+        const left = Math.max(0, tradeRow.qty - tr.sellQty);
+        await q.query("update anchor.trades set qty = $2, protective_order_id = null, updated_at = now() where id = $1", [tradeRow.id, left]);
+        await placeStop(q, broker, { ...tradeRow, qty: left, protectiveOrderId: null }, left);
+      }
     } catch (e) {
       await audit(q, "order", `Trim of ${tr.ticker} failed: ${e instanceof Error ? e.message.slice(0, 160) : String(e)}`);
+      if (tradeRow && !tradeRow.protectiveOrderId) await placeStop(q, broker, tradeRow, tradeRow.qty);
     }
   }
   return rep;
@@ -328,3 +390,26 @@ export async function learn(q: Queryable): Promise<number> {
 }
 
 export { nyParts };
+
+/**
+ * Any position held at the broker that no trade record tracks (a crash, a manual order) would escape the three-day rule.
+ * It is adopted as a trade that is already past its time limit, so the monitor sells it on its next pass.
+ */
+export async function sweepOrphans(q: Queryable, broker: Broker, now: Date): Promise<number> {
+  const pos = await broker.positions();
+  if (pos.length === 0) return 0;
+  const tracked = new Set((await tradesByStatus(q, ["submitted", "open", "closing"])).map((t) => t.ticker.toUpperCase()));
+  let adopted = 0;
+  for (const p of pos) {
+    if (tracked.has(p.symbol.toUpperCase()) || p.qty <= 0) continue;
+    const yesterday = new Date(now.getTime() - 36 * 3600_000);
+    await q.query(
+      `insert into anchor.trades (ticker, status, qty, reason, entry_at, entry_price, exit_by, note)
+       values ($1,'open',$2,$3,$4,$5,$6,$7)`,
+      [p.symbol.toUpperCase(), p.qty, `Position found at the broker with no matching trade record (${p.qty} shares). It is sold now so that no holding escapes the three-day rule.`, now.toISOString(), p.avgEntry, nyDate(yesterday), "Adopted by the orphan sweeper."],
+    );
+    await audit(q, "sweep", `Found an untracked position in ${p.symbol} (${p.qty} shares); adopted it for immediate sale.`);
+    adopted++;
+  }
+  return adopted;
+}

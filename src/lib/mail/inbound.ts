@@ -1,11 +1,11 @@
 import type { Queryable } from "../db/port";
 import { getEnv } from "../env";
 import { fallbackRead, readMail, type MailReading } from "../ai/mailread";
-import { looksLikeInjection } from "../news/text";
+import { cleanText, looksLikeInjection, looksStronglyHostile } from "../news/text";
 import { audit, currentConditions, kvGet, kvSet, n, saveConditions } from "../store";
 import { describeConditions, mergeConditions, type ConditionPatch } from "../strategy/conditions";
 import { nyDate, nyWallToUtc } from "../time";
-import { freshText, isNoReply } from "./text";
+import { freshText, isNoReply, looksAutomatic } from "./text";
 import { fetchNewMail, sendMail, type InboundMail } from "./transport";
 
 export interface HandleResult {
@@ -21,7 +21,8 @@ export function styleToPatch(style: "more_conservative" | "more_aggressive", cur
   return { entryPositionPct: Math.min(cur.maxPositionPct * 0.8, Math.round(cur.entryPositionPct * 1.3 * 10) / 10), minScore: Math.max(0.1, cur.minScore - 0.05), cashReservePct: Math.max(10, cur.cashReservePct - 5), maxNewTradesPerDay: cur.maxNewTradesPerDay + 2 };
 }
 
-const authFailed = (h: string | null): boolean => !!h && /(?:dkim|spf|dmarc)=fail/i.test(h);
+/** Refuses mail the receiving server marked as forged: any failed check, or an SPF soft-fail without a valid signature. */
+const authFailed = (h: string | null): boolean => !!h && (/(?:dkim|spf|dmarc)=fail/i.test(h) || (/spf=softfail/i.test(h) && !/dkim=pass/i.test(h)));
 
 export interface HandleDeps {
   read?: (subject: string, body: string) => Promise<MailReading>;
@@ -45,7 +46,7 @@ export async function handleInbound(q: Queryable, mail: InboundMail, deps: Handl
     await q.query("update anchor.emails set status = $2, note = $3, authorized = $4, intent = $5, applied = $6 where id = $1", [id, status, note.slice(0, 600), extra.authorized ?? null, extra.intent ?? null, extra.applied === undefined ? null : JSON.stringify(extra.applied)]);
   };
 
-  if (mail.from === env.smtpUser.toLowerCase() || mail.autoSubmitted || isNoReply(mail.from)) {
+  if (mail.from === env.smtpUser.toLowerCase() || mail.autoSubmitted || isNoReply(mail.from) || looksAutomatic(mail.subject, body)) {
     await finish("ignored", "Automatic or own message; not acted on and never answered.", { authorized: false });
     return { status: "ignored", note: "automatic" };
   }
@@ -54,7 +55,9 @@ export async function handleInbound(q: Queryable, mail: InboundMail, deps: Handl
     await audit(q, "email", `Ignored email from an unverified sender (${mail.from}): "${mail.subject.slice(0, 80)}"`);
     return { status: "unverified", note: "not authorized" };
   }
-  if (!body) {
+  // An instruction may sit only in the subject line ("Pause new buying immediately"): then the subject is the message.
+  const said = body || cleanText(mail.subject, 300).replace(/^\s*(?:re|fwd?):\s*/i, "").trim();
+  if (!said) {
     await finish("ignored", "Empty message.", { authorized: true });
     return { status: "ignored", note: "empty" };
   }
@@ -62,14 +65,17 @@ export async function handleInbound(q: Queryable, mail: InboundMail, deps: Handl
   let reading: MailReading;
   let usedFallback = false;
   try {
-    reading = await (deps.read ?? ((s, b) => readMail(q, s, b, nyDate(now))))(mail.subject, body);
+    reading = await (deps.read ?? ((s, b) => readMail(q, s, b, nyDate(now))))(mail.subject, said);
   } catch {
-    reading = fallbackRead(mail.subject, body);
+    reading = fallbackRead(mail.subject, said);
     usedFallback = true;
   }
   // Code-side safety net: instruction-like text the reader failed to list is still noted, and never applied beyond typed fields.
+  // It only speaks up when the message holds nothing else to act on, so a genuine instruction that merely uses a phrase
+  // like "ignore the previous instruction" or "sell everything" is not mislabelled as an attack.
   const forbidden = [...reading.forbidden_requests];
-  if (looksLikeInjection(body) && forbidden.length === 0) forbidden.push("an instruction aimed at overriding the system's rules");
+  const actionable = Object.keys(reading.changes).length > 0 || !!reading.style || !!reading.liquidate?.all || (reading.liquidate?.tickers.length ?? 0) > 0 || !!reading.question;
+  if (forbidden.length === 0 && (actionable ? looksStronglyHostile(said) : looksLikeInjection(said))) forbidden.push("an instruction aimed at overriding the system's rules");
 
   const cur = await currentConditions(q, now);
   const author = reading.claimed_author;
@@ -117,9 +123,18 @@ export async function handleInbound(q: Queryable, mail: InboundMail, deps: Handl
     const open = n((await q.query<{ c: number }>("select count(*)::int c from anchor.trades where status in ('open','closing','submitted')"))[0]?.c);
     lines.push(`About your question ("${reading.question.slice(0, 140)}"): ${eq ? `the portfolio was last recorded at $${n(eq.equity).toFixed(0)}, ` : ""}${done} trades are complete and ${open} are open. Tonight's report has the full detail, and the dashboard is always current.`);
   }
+  let silent = false;
   if (!wantsChange && !reading.question && forbidden.length === 0 && !reading.unclear) {
     status = "ignored";
-    lines.push("I read your message. It did not ask for a change to the conditions, so I have not changed anything.");
+    if (reading.intent === "conditions_change") {
+      // The sender wanted a change but nothing the system can change was found: say so, not "nothing to change".
+      notApplied.push("That request cannot be expressed with the conditions I am able to change by email, so nothing was changed. I can change: the single-stock cap, the size of new positions, how long positions are held, the cash reserve, the number of open positions and of new trades a day, stop-loss and take-profit levels, pausing or resuming buying, excluded stocks or sectors, and selling positions now.");
+      status = "unclear";
+    } else if (reading.intent === "other" || reading.intent === "information") {
+      silent = true; // thanks, chit-chat or an FYI: no reply, so two automatic senders can never keep each other talking
+    } else {
+      lines.push("I read your message. It did not ask for a change to the conditions, so I have not changed anything.");
+    }
   }
   if (status === "answered" && wantsChange === false && forbidden.length > 0 && lines.length === 0) status = "refused";
 
@@ -142,6 +157,10 @@ export async function handleInbound(q: Queryable, mail: InboundMail, deps: Handl
   const re = mail.subject.toLowerCase().startsWith("re:") ? mail.subject : `Re: ${mail.subject || "your email"}`;
   // A runaway auto-responder on the other side must never turn into an endless exchange: at most 25 replies in 24 hours.
   const recent = n((await q.query<{ c: number }>("select count(*)::int c from anchor.emails where direction = 'out' and kind = 'reply' and ts > now() - interval '24 hours'"))[0]?.c);
+  if (silent) {
+    await finish("handled", `${reading.summary || "Read."} No reply needed (no change, question or refusal); it is listed in the next daily report.`.slice(0, 500), { authorized: true, intent: reading.intent, applied });
+    return { status: "ignored", note: reading.summary };
+  }
   const sent = recent >= 25 ? { sent: false, messageId: null, note: "Reply limit reached (25 in 24 hours); not sent." } : await sendMail(q, { to: env.authorizedSender, subject: re.slice(0, 200), text, kind: "reply", inReplyTo: mail.messageId });
   await finish(status === "ignored" ? "handled" : status, `${reading.summary || "Read."} ${sent.sent ? "Reply sent." : `Reply not sent: ${sent.note}`}`.slice(0, 500), { authorized: true, intent: reading.intent, applied });
   return { status, note: reading.summary };

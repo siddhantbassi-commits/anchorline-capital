@@ -79,6 +79,9 @@ class SampleBroker implements Broker {
   async submitOrder(_o: OrderReq): Promise<BrokerOrder> {
     throw new Error("The sample broker is read-only: it never places orders.");
   }
+  async getOrderByClientId(): Promise<BrokerOrder | null> {
+    return null;
+  }
   async getOrder(): Promise<BrokerOrder | null> {
     return null;
   }

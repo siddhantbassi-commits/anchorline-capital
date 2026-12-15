@@ -79,6 +79,8 @@ export interface Broker {
   avgDollarVolume(symbols: string[]): Promise<Record<string, number>>;
   submitOrder(o: OrderReq): Promise<BrokerOrder>;
   getOrder(id: string): Promise<BrokerOrder | null>;
+  /** Finds an order we already sent by the id we gave it (so a retry never double-buys). */
+  getOrderByClientId(clientOrderId: string): Promise<BrokerOrder | null>;
   listOrders(opts: { status: "open" | "closed" | "all"; afterIso?: string; limit?: number }): Promise<BrokerOrder[]>;
   cancelOrder(id: string): Promise<void>;
 }
@@ -214,6 +216,7 @@ export class AlpacaBroker implements Broker {
     return out;
   }
   async submitOrder(o: OrderReq): Promise<BrokerOrder> {
+    if (getEnv().tradingMode === "dry-run") throw new Error("TRADING_MODE is dry-run: no order was sent.");
     const body: Record<string, unknown> = { symbol: o.symbol, qty: String(o.qty), side: o.side, type: o.type, time_in_force: o.timeInForce, client_order_id: o.clientOrderId };
     if (o.stopPrice != null) body.stop_price = o.stopPrice.toFixed(2);
     if (o.limitPrice != null) body.limit_price = o.limitPrice.toFixed(2);
@@ -222,6 +225,10 @@ export class AlpacaBroker implements Broker {
   }
   async getOrder(id: string): Promise<BrokerOrder | null> {
     const r = await this.req<RawOrder>("trade", `/v2/orders/${encodeURIComponent(id)}`, { allow404: true });
+    return r ? mapOrder(r) : null;
+  }
+  async getOrderByClientId(clientOrderId: string): Promise<BrokerOrder | null> {
+    const r = await this.req<RawOrder>("trade", `/v2/orders:by_client_order_id?client_order_id=${encodeURIComponent(clientOrderId)}`, { allow404: true });
     return r ? mapOrder(r) : null;
   }
   async listOrders(opts: { status: "open" | "closed" | "all"; afterIso?: string; limit?: number }): Promise<BrokerOrder[]> {

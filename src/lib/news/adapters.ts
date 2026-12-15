@@ -102,7 +102,7 @@ const alpacaNews: SourceDef = {
           url: n.url,
           title: cleanText(stripHtml(n.headline), 400),
           summary: cleanText(stripHtml(n.summary ?? ""), 1200),
-          publishedAt: new Date(n.created_at),
+          publishedAt: (() => { const d = new Date(n.created_at); return Number.isNaN(d.getTime()) ? null : d; })(),
           tickers: (n.symbols ?? []).filter((s) => /^[A-Z]{1,5}(\.[A-Z])?$/.test(s)),
         });
       }
