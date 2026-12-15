@@ -1,4 +1,5 @@
 import { assertPaperBase, getEnv } from "../env";
+import { nyDate } from "../time";
 
 /**
  * The broker port. The real implementation talks only to Alpaca's PAPER trading host (checked on every call).
@@ -185,9 +186,10 @@ export class AlpacaBroker implements Broker {
       const j = await this.req<Record<string, unknown>>("data", `/v2/stocks/snapshots?symbols=${encodeURIComponent(chunk.join(","))}&feed=iex`);
       const body = (j && typeof j === "object" && "snapshots" in j ? (j as { snapshots: Record<string, unknown> }).snapshots : j) ?? {};
       for (const [sym, v] of Object.entries(body)) {
-        const s = v as { latestTrade?: { p?: number }; latestQuote?: { ap?: number; bp?: number }; dailyBar?: { c?: number; v?: number }; prevDailyBar?: { c?: number }; minuteBar?: { c?: number } };
+        const s = v as { latestTrade?: { p?: number }; latestQuote?: { ap?: number; bp?: number }; dailyBar?: { c?: number; v?: number; t?: string }; prevDailyBar?: { c?: number }; minuteBar?: { c?: number } };
         const price = numOrNull(s.latestTrade?.p) ?? numOrNull(s.minuteBar?.c) ?? numOrNull(s.dailyBar?.c);
-        out[sym] = { symbol: sym, price, prevClose: numOrNull(s.prevDailyBar?.c), bid: numOrNull(s.latestQuote?.bp), ask: numOrNull(s.latestQuote?.ap), dayVolume: numOrNull(s.dailyBar?.v) };
+        out[sym] = { symbol: sym, price, // Before today's session has traded, "dailyBar" is still the last completed day, so that day's close is the reference; once today has a bar, the previous one is.
+          prevClose: s.dailyBar?.t && s.dailyBar.t.slice(0, 10) < nyDate(new Date()) ? numOrNull(s.dailyBar.c) : numOrNull(s.prevDailyBar?.c), bid: numOrNull(s.latestQuote?.bp), ask: numOrNull(s.latestQuote?.ap), dayVolume: numOrNull(s.dailyBar?.v) };
       }
     }
     return out;
