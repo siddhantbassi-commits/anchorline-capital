@@ -43,7 +43,7 @@ export function TrustGauge({ s }: { s: SourceView }) {
 }
 
 export function TrustMoves({ moves }: { moves: TrustMove[] }) {
-  if (moves.length === 0) return <div className="empty"><p className="empty__title">No trust changes yet</p><p>Every source starts at 50%. After each completed trade, the source behind it earns or loses trust, and the system learns to lean on the reliable ones.</p></div>;
+  if (moves.length === 0) return <div className="empty"><p className="empty__title">No trust changes yet</p><p>Each source starts from its own prior trust level. After each completed trade, the source behind it earns or loses trust, and the system learns to lean on the reliable ones.</p></div>;
   return (
     <ol className="moves">
       {moves.map((m, i) => {

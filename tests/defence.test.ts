@@ -78,19 +78,34 @@ describe("link check receipt", () => {
     expect(unknown403.ok).toBe(false);
   });
 
-  it("stores the check and shows it on the trade", async () => {
+  it("leaves out an idea whose only article a script cannot open, and says why", async () => {
     broker.setPrice("ACME", 50, 49.8);
     await addNews("ACME", "technology", "https://www.marketscreener.com/news/acme-raises-1");
     vi.stubGlobal("fetch", vi.fn(async () => new Response("blocked", { status: 403 })));
     const plan = await buildPlan(db, broker, new Date("2026-12-15T13:00:00Z"));
+    expect(plan.chosen).toBe(0);
+    const sk = JSON.stringify(await db.query("select skipped from anchor.plans"));
+    expect(sk).toContain("refuses automated checks");
+    // the check itself is recorded
+    const n = await db.query<{ url_status: number }>("select url_status from anchor.news_items where url like '%marketscreener%'");
+    expect(n[0].url_status).toBe(403);
+  });
+
+  it("uses another article about the same event when the first is refused, and shows that link", async () => {
+    broker.setPrice("ACME", 50, 49.8);
+    await addNews("ACME", "technology", "https://www.marketscreener.com/news/acme-raises-1");
+    await addNews("ACME", "technology", "https://finance.yahoo.com/news/acme-raises-outlook-2.html");
+    vi.stubGlobal("fetch", vi.fn(async (u: string) => (String(u).includes("marketscreener") ? new Response("blocked", { status: 403 }) : new Response(PAGE, { status: 200, headers: { "content-type": "text/html" } }))));
+    const plan = await buildPlan(db, broker, new Date("2026-12-15T13:00:00Z"));
     expect(plan.chosen).toBe(1);
-    const trades = await getTrades(db);
-    const t = trades.find((x) => x.ticker === "ACME")!;
-    expect(t.linkCheck).not.toBeNull();
-    expect(t.linkCheck!.status).toBe(403);
-    expect(t.linkCheck!.access).toBe("blocked");
-    expect(t.linkCheck!.ok).toBe(true);
-    expect(t.reason).toContain("blocks automated checks");
+    const t = (await getTrades(db)).find((x) => x.ticker === "ACME")!;
+    expect(t.newsUrl).toContain("yahoo.com");
+    expect(t.linkCheck).toMatchObject({ status: 200, access: "open", ok: true });
+  });
+
+  it("records a publisher-blocked link as blocked when the policy allows it", async () => {
+    const blocked = await verifyUrl("https://www.marketscreener.com/news/acme-1", "ACME raises full year outlook", "ACME", (async () => new Response("no", { status: 403 })) as unknown as typeof fetch);
+    expect(blocked.access).toBe("blocked");
   });
 });
 

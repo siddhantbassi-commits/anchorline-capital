@@ -30,13 +30,14 @@ export interface TradeRow {
   sourceId: string | null;
   planId: number | null;
   conditionsVersion: number | null;
+  score: number | null;
 }
 
 const map = (r: Row): TradeRow => ({
   id: n(r.id), ticker: String(r.ticker), status: String(r.status), qty: n(r.qty), refPrice: nn(r.ref_price), entryOrderId: (r.entry_order_id as string) ?? null,
   entryAt: iso(r.entry_at), entryPrice: nn(r.entry_price), stopPrice: nn(r.stop_price), targetPrice: nn(r.target_price), protectiveOrderId: (r.protective_order_id as string) ?? null,
   exitBy: r.exit_by ? (r.exit_by instanceof Date ? r.exit_by.toISOString().slice(0, 10) : String(r.exit_by).slice(0, 10)) : null, exitOrderId: (r.exit_order_id as string) ?? null, exitReason: (r.exit_reason as string) ?? null,
-  sourceId: (r.source_id as string) ?? null, planId: nn(r.plan_id), conditionsVersion: nn(r.conditions_version),
+  sourceId: (r.source_id as string) ?? null, planId: nn(r.plan_id), conditionsVersion: nn(r.conditions_version), score: nn(r.score),
 });
 
 export async function tradesByStatus(q: Queryable, statuses: string[]): Promise<TradeRow[]> {
@@ -83,6 +84,10 @@ export async function executePlan(q: Queryable, broker: Broker, now: Date): Prom
   const already = await q.query<{ c: number }>("select count(*)::int as c from anchor.trades where status in ('submitted','open','closing','closed') and entry_at >= $1", [new Date(now.getTime() - 20 * 3600_000).toISOString()]);
   port.newTradesToday = n(already[0]?.c);
 
+  // The sector the plan was made on, so a change of conditions that arrives between the plan and the open (for example "avoid technology") still applies.
+  const sectorOf = new Map<number, string | null>();
+  for (const r of await q.query<Row>("select t.id, e.sector from anchor.trades t left join anchor.events e on e.id = t.event_id where t.id = any($1::bigint[])", [planned.map((x) => n(x.id))])) sectorOf.set(n(r.id), (r.sector as string) ?? null);
+
   const symbols = planned.map((r) => String(r.ticker));
   const snaps = await broker.snapshots(symbols);
   const vols = await broker.avgDollarVolume(symbols).catch(() => ({} as Record<string, number>));
@@ -107,6 +112,12 @@ export async function executePlan(q: Queryable, broker: Broker, now: Date): Prom
     const retry = (why: string): void => {
       rep.skipped.push({ ticker: t.ticker, why: `${why} Will try again next minute.` });
     };
+    // Rules that changed after the plan was made: the idea has to pass them too.
+    const planMin = t.conditionsVersion != null && cond.version !== t.conditionsVersion ? nn((await q.query<Row>("select params->>'minScore' as m from anchor.conditions where version = $1", [t.conditionsVersion]))[0]?.m) : null;
+    if (planMin != null && c.minScore > planMin && t.score != null && t.score < c.minScore) {
+      await fail(`The conditions changed after the plan was made (now version ${cond.version}); this idea scored ${t.score.toFixed(2)}, below the new minimum of ${c.minScore.toFixed(2)}.`);
+      continue;
+    }
     const s = snaps[t.ticker];
     if (!s?.price) {
       if (early) { retry("No live price yet."); continue; }
@@ -127,7 +138,7 @@ export async function executePlan(q: Queryable, broker: Broker, now: Date): Prom
     if (assetInfo.failed && early) { retry("The asset lookup failed."); continue; }
     if (vols[t.ticker] == null && early) { retry("The recent trading volume could not be read yet."); continue; }
     const asset = assetInfo.a;
-    const sz = sizeEntry(port, { ticker: t.ticker, price: s.price, sector: null, avgDollarVolume: vols[t.ticker] ?? 0, tradable: !!asset?.tradable, sizeMultiplier: 1 }, c);
+    const sz = sizeEntry(port, { ticker: t.ticker, price: s.price, sector: sectorOf.get(t.id) ?? null, avgDollarVolume: vols[t.ticker] ?? 0, tradable: !!asset?.tradable, sizeMultiplier: 1 }, c);
     if (!sz.ok) {
       await fail(sz.blocks.join(" "));
       continue;
@@ -172,6 +183,16 @@ export async function executePlan(q: Queryable, broker: Broker, now: Date): Prom
   return rep;
 }
 
+/** The reason is written at 07:30 from the plan; once the order fills, the numbers that really happened are added so the text matches the broker's records. */
+async function noteFill(q: Queryable, tradeId: number, qty: number, price: number, stop: number, target: number): Promise<void> {
+  const r = (await q.query<Row>("select reason from anchor.trades where id = $1", [tradeId]))[0];
+  const text = String(r?.reason ?? "");
+  if (text.includes("Fill update:")) return;
+  const planned = /about (\d+) shares/.exec(text)?.[1];
+  const note = ` Fill update: bought ${qty} shares at $${price.toFixed(2)}${planned && Number(planned) !== qty ? ` (the morning plan said about ${planned}; the size was re-checked against live prices and cash at the open)` : ""}; the stop is $${stop.toFixed(2)} and the target $${target.toFixed(2)}, measured from the fill price. Where these differ from the plan above, these are the figures at the broker.`;
+  await q.query("update anchor.trades set reason = reason || $2 where id = $1", [tradeId, note]);
+}
+
 /** Reads Alpaca's orders back and brings our trade records in line: fills, closes, stop-outs, rejections. */
 export async function reconcile(q: Queryable, broker: Broker, now: Date): Promise<{ opened: number; closed: number; failed: number }> {
   const rep = { opened: 0, closed: 0, failed: 0 };
@@ -192,6 +213,7 @@ export async function reconcile(q: Queryable, broker: Broker, now: Date): Promis
       const target = Math.round(price * (1 + cond.params.takeProfitPct / 100) * 100) / 100;
       await q.query("update anchor.trades set status = 'open', entry_at = $2, entry_price = $3, qty = $4, exit_by = $5, stop_price = $6, target_price = $7, updated_at = now() where id = $1", [t.id, entryAt.toISOString(), price, qty, exitBy, stop, target]);
       rep.opened++;
+      await noteFill(q, t.id, qty, price, stop, target);
       await audit(q, "fill", `Bought ${qty} ${t.ticker} at $${price.toFixed(2)}; must be sold by ${exitBy}`, { tradeId: t.id });
       // A resting stop at the broker protects the position even if this system were unreachable.
       try {
@@ -209,6 +231,7 @@ export async function reconcile(q: Queryable, broker: Broker, now: Date): Promis
         const exitBy = computeExitBy(nyDate(entryAt), cond.params.maxHoldTradingDays);
         await q.query("update anchor.trades set status = 'open', entry_at = $2, entry_price = $3, qty = $4, exit_by = $5, stop_price = $6, target_price = $7, updated_at = now() where id = $1", [t.id, entryAt.toISOString(), price, o.filledQty, exitBy, price * (1 - cond.params.stopLossPct / 100), price * (1 + cond.params.takeProfitPct / 100)]);
         rep.opened++;
+        await noteFill(q, t.id, o.filledQty, price, Math.round(price * (1 - cond.params.stopLossPct / 100) * 100) / 100, Math.round(price * (1 + cond.params.takeProfitPct / 100) * 100) / 100);
       } else {
         await q.query("update anchor.trades set status = 'failed', note = $2, updated_at = now() where id = $1", [t.id, `Entry order ${o.status}; nothing was bought.`]);
         rep.failed++;
@@ -366,6 +389,23 @@ export async function monitor(q: Queryable, broker: Broker, now: Date): Promise<
       await audit(q, "order", `Trim of ${tr.ticker} failed: ${e instanceof Error ? e.message.slice(0, 160) : String(e)}`);
       if (tradeRow && !tradeRow.protectiveOrderId) await placeStop(q, broker, tradeRow, tradeRow.qty);
     }
+  }
+  // A position that has no resting stop at the broker (the first attempt failed, or a partial fill never got one) gets one now, and again every minute until it has one.
+  try {
+    const bare = (await tradesByStatus(q, ["open"])).filter((t) => !t.protectiveOrderId && t.qty > 0 && t.stopPrice != null);
+    if (bare.length) {
+      const working = await broker.listOrders({ status: "open" });
+      for (const t of bare) {
+        const have = working.find((o) => o.symbol.toUpperCase() === t.ticker.toUpperCase() && o.side === "sell" && o.type === "stop");
+        if (have) {
+          await q.query("update anchor.trades set protective_order_id = $2 where id = $1", [t.id, have.id]);
+          continue;
+        }
+        await placeStop(q, broker, t, t.qty);
+      }
+    }
+  } catch (e) {
+    await audit(q, "order", `Stop check failed: ${e instanceof Error ? e.message.slice(0, 160) : String(e)}`);
   }
   return rep;
 }

@@ -23,26 +23,27 @@ export interface SkippedRow {
 }
 export type AnyRow = TradeRow | SkippedRow;
 
-type Filter = "all" | "open" | "closed" | "not-taken";
+type Filter = "all" | "open" | "closed" | "withdrawn" | "considered";
 const OPEN = new Set(["open", "closing", "submitted"]);
 const NOT_TAKEN = new Set(["cancelled", "failed", "planned"]);
 const pct = (v: number): string => `${Math.round(v * 100)}%`;
 
 const inFilter = (r: AnyRow, f: Filter): boolean => {
   if (f === "all") return r.kind === "trade";
-  if (r.kind === "skipped") return f === "not-taken";
+  if (r.kind === "skipped") return f === "considered";
   if (f === "open") return OPEN.has(r.trade.status);
   if (f === "closed") return r.trade.status === "closed";
-  return NOT_TAKEN.has(r.trade.status);
+  if (f === "withdrawn") return NOT_TAKEN.has(r.trade.status);
+  return false;
 };
 
 export function TradesTable({ rows, hasEverTraded }: { rows: AnyRow[]; hasEverTraded: boolean }) {
   const [filter, setFilter] = useState<Filter>("all");
   const [openKey, setOpenKey] = useState<string | null>(null);
   const uid = useId();
-  const counts = useMemo(() => ({ all: rows.filter((r) => inFilter(r, "all")).length, open: rows.filter((r) => inFilter(r, "open")).length, closed: rows.filter((r) => inFilter(r, "closed")).length, "not-taken": rows.filter((r) => inFilter(r, "not-taken")).length }), [rows]);
+  const counts = useMemo(() => ({ all: rows.filter((r) => inFilter(r, "all")).length, open: rows.filter((r) => inFilter(r, "open")).length, closed: rows.filter((r) => inFilter(r, "closed")).length, withdrawn: rows.filter((r) => inFilter(r, "withdrawn")).length, considered: rows.filter((r) => inFilter(r, "considered")).length }), [rows]);
   const shown = rows.filter((r) => inFilter(r, filter));
-  const tabs: { id: Filter; label: string }[] = [{ id: "all", label: "All" }, { id: "open", label: "Open" }, { id: "closed", label: "Closed" }, { id: "not-taken", label: "Withdrawn or not bought" }];
+  const tabs: { id: Filter; label: string }[] = [{ id: "all", label: "All" }, { id: "open", label: "Open" }, { id: "closed", label: "Closed" }, { id: "withdrawn", label: "Withdrawn trades" }, { id: "considered", label: "Looked at, not taken" }];
   const key = (r: AnyRow) => (r.kind === "trade" ? `t${r.trade.id}` : r.key);
 
   return (
@@ -57,8 +58,8 @@ export function TradesTable({ rows, hasEverTraded }: { rows: AnyRow[]; hasEverTr
 
       {shown.length === 0 ? (
         <div className="empty">
-          <p className="empty__title">{!hasEverTraded && filter !== "not-taken" ? "The system has not traded yet" : `No ${filter === "not-taken" ? "ideas that were passed over" : filter === "all" ? "trades" : `${filter} trades`} to show`}</p>
-          <p>{!hasEverTraded && filter !== "not-taken" ? "First orders are placed at the US open (9:30 AM New York). Every trade will appear here with its written reason and the news behind it." : filter === "not-taken" ? "Ideas the system read but did not act on, and the reason for each, appear here." : "Try another filter."}</p>
+          <p className="empty__title">{!hasEverTraded && filter !== "considered" && filter !== "withdrawn" ? "The system has not traded yet" : `No ${filter === "considered" ? "ideas that were passed over" : filter === "all" ? "trades" : `${filter} trades`} to show`}</p>
+          <p>{!hasEverTraded && filter !== "considered" && filter !== "withdrawn" ? "First orders are placed at the US open (9:30 AM New York). Every trade will appear here with its written reason and the news behind it." : filter === "considered" ? "Ideas the system read but did not act on, and the reason for each, appear here." : "Try another filter."}</p>
         </div>
       ) : (
         <table className="tbl trades">
@@ -98,7 +99,7 @@ export function TradesTable({ rows, hasEverTraded }: { rows: AnyRow[]; hasEverTr
                     <td data-label="Bought"><div className="cell">{t.entryAt ? <><span>{fmtDate(t.entryAt)}</span><small className="num">{t.qty} &times; {t.entryPrice != null ? fmtUsd(t.entryPrice) : "n/a"}</small></> : <span className="muted">Not bought</span>}</div></td>
                     <td data-label="Sold"><div className="cell">{closed && t.exitAt ? <><span>{fmtDate(t.exitAt)}</span><small className="num">{t.exitPrice != null ? fmtUsd(t.exitPrice) : ""} &middot; {exitShort(t.exitReason)}</small></> : open ? <><span className="muted">Holding</span><small>Sell by {t.exitBy ? fmtDate(t.exitBy) : "n/a"}</small></> : <span className="muted">n/a</span>}</div></td>
                     <td data-label="Result" className="r"><div className="cell">{closed && t.pnl != null ? <><span className={`num tone-${tn}`}>{fmtSignedUsd(t.pnl)}</span><small className={`num tone-${tn}`}>{t.returnPct != null ? fmtSignedPct(t.returnPct) : ""}</small></> : <span className="muted">{open ? "In progress" : "n/a"}</span>}</div></td>
-                    <td data-label="Source"><div className="cell"><span>{t.sourceName ?? "n/a"}</span><small className="num">Score {t.score != null ? t.score.toFixed(2) : "n/a"}</small></div></td>
+                    <td data-label="Source"><div className="cell"><span>{t.sourceName ?? "n/a"}</span><small className="num">Score {t.score != null ? t.score.toFixed(2) : "n/a"}</small>{t.newsUrl && <a className="newslink" href={t.newsUrl} target="_blank" rel="noopener noreferrer">News article <ExternalLink size={12} aria-hidden="true" /></a>}</div></td>
                   </>}
                   detail={<TradeDetail r={r} />}
                 />

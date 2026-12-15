@@ -17,7 +17,20 @@ export function freshText(raw: string, max = 6000): string {
     const m = re.exec(t);
     if (m && m.index < end) end = m.index;
   }
+  const tail = t.slice(end);
   t = t.slice(0, end);
+  // A reply written under the quoted history ("Hi\n\nOn Tue ... wrote:\n> report\n\nPlease cap each stock at 5%"): the lines that are not quoted are still the sender's.
+  const greetingOnly = t.replace(/\b(?:hi|hello|hey|dear|thanks|thank you|regards|best)\b|[\s,.!-]/gi, "").length < 4;
+  if (greetingOnly && tail) {
+    const own = tail
+      .split("\n")
+      .filter((l) => l.trim() && !/^\s*>/.test(l) && !/^\s*(?:On .{5,200}wrote:|From:|Sent:|Date:|To:|Cc:|Subject:|-{2,}.*)\s*$/i.test(l))
+      .join("\n");
+    if (own.replace(/\s/g, "").length >= 5) t = `${t}\n${own}`;
+  }
+  // A "P.S." after the signature mark is part of what the sender wrote.
+  const ps = /\n[ \t]*P\.?\s?S\.?:?[ \t]+[^\n]+(?:\n(?![ \t]*>)[^\n]+)*/i.exec(tail);
+  if (ps) t = `${t}\n${ps[0].trim()}`;
   t = t
     .split("\n")
     .filter((l) => !/^\s*>/.test(l))
@@ -32,6 +45,8 @@ export const isNoReply = (addr: string): boolean => /(^|[._-])(no-?reply|donotre
 
 /** Out-of-office replies, bounces and delivery notices, recognised by their wording when the headers are missing. */
 export function looksAutomatic(subject: string, body: string): boolean {
+  // A real person's note can open like an out-of-office line and still carry an instruction ("I'm on leave, so please pause buying"): that goes to the reader.
+  if (/\b(?:pause|stop|halt|cap|sell|liquidate|avoid|exclude|raise|lower|reduce|increase|decrease|hold|buy|limit|no more than|don'?t|do not|set|change|switch|resume|restart)\b|\d\s?(?:%|percent)/i.test(`${subject}\n${body}`)) return false;
   if (/^\s*(?:re:\s*)?(?:automatic reply|auto[- ]?reply|autoreply|out of (?:the )?office|undeliverable|delivery status notification|mail delivery (?:failed|subsystem)|returned mail|failure notice|away from (?:my )?(?:desk|email))/i.test(subject)) return true;
   return /^\s*(?:hi,?\s*|hello,?\s*)?(?:i am|i'm|we are)\s+(?:currently\s+)?(?:out of (?:the )?office|away from (?:my )?(?:desk|email)|on (?:leave|vacation|holiday))/i.test(body.slice(0, 300));
 }

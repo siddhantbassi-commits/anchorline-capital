@@ -22,12 +22,22 @@ const GENERIC_URL = /\/(?:stock|stocks|quote|quotes|symbol|aktien|aktie|markets\
 const STOP = new Set("the a an and or of to in on for at by with from as is are be its it this that new says said announces announced reports reported company inc corp corporation co ltd plc".split(" "));
 const words = (s: string): string[] => normalizeTitle(s).split(" ").filter((w) => w.length > 3 && !STOP.has(w));
 
+/** Local, private and link-local addresses are never fetched (the links come from feeds, but nothing should be able to point us inward). */
+export function isPrivateHost(host: string): boolean {
+  const h = host.toLowerCase().replace(/^\[|\]$/g, "");
+  if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) return true;
+  if (/^(?:0|10|127)\.|^169\.254\.|^192\.168\.|^172\.(?:1[6-9]|2\d|3[01])\./.test(h)) return true;
+  if (h === "::1" || h === "::" || /^f[cd][0-9a-f]{2}:|^fe80:/.test(h)) return true;
+  return false;
+}
+
 export async function verifyUrl(url: string, title: string, ticker: string | null, fetchImpl: typeof fetch = fetch): Promise<VerifyResult> {
   let host = "";
   try {
     const u = new URL(url);
     host = u.hostname;
     if (u.protocol !== "https:" && u.protocol !== "http:") return { ok: false, status: null, finalUrl: null, note: "Not an http(s) link." };
+    if (isPrivateHost(u.hostname)) return { ok: false, status: null, finalUrl: null, note: "The link points at a private or local address." };
   } catch {
     return { ok: false, status: null, finalUrl: null, note: "Not a valid URL." };
   }

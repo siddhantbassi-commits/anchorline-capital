@@ -29,7 +29,7 @@ News feeds ──► ingest + dedupe ──► reader (Gemini, strict JSON) ─�
 | Rule in the brief | Enforced by | Where |
 |---|---|---|
 | Fully autonomous, nobody awake | Supabase `pg_cron` calls `/api/worker/tick` every minute; GitHub Actions every 5 minutes as a backup; every step idempotent | `src/lib/jobs/tick.ts`, `.github/workflows/tick.yml` |
-| Every position opened for a specific news event | A trade needs a verified quote from the article and a link that is opened and checked against the headline; some publishers (for example MarketScreener, Morningstar) refuse automated requests with HTTP 403 while opening for people, so such links are accepted only for recognised publishers and marked "unconfirmed" | `src/lib/strategy/plan.ts`, `src/lib/news/verify.ts` |
+| Every position opened for a specific news event | A trade needs a verified quote from the article and a link that is opened and checked against the headline; some publishers (for example MarketScreener) refuse automated requests with HTTP 403 while opening for people, so such links are accepted only for recognised publishers and marked "unconfirmed" | `src/lib/strategy/plan.ts`, `src/lib/news/verify.ts` |
 | Sold within 3 trading days | Exit date set at fill (entry day counts as day 1), monitor every minute, forced sell before the close of the last day, catch-up if a tick is missed | `src/lib/strategy/exits.ts`, `src/lib/exec/trading.ts` |
 | No stock above 10% | Entry sized to 90% of the cap including shares already held, re-checked at the open, drift trimmed | `src/lib/strategy/risk.ts` |
 | Never run out of cash | Sized from `cash`, never buying power; reserve kept; assertions before every order | `src/lib/strategy/risk.ts` |
@@ -60,3 +60,10 @@ Production needs the variables in `docs/ENVIRONMENT.md`. `npm run db:migrate` ap
 - Family shares are illustrative (the brief gives none).
 - The cost shown is an estimate at list prices; data feeds and hosting run on free tiers.
 - No strategy can promise a profit. The goal is many small, explained, rule-bound trades.
+
+
+## Honest notes
+
+- On the first morning (15 Dec) the builder reviewed the plan by hand and withdrew six weak ideas before the open (a reaffirmation is not a raise, a buyer is not a target, a market roundup, a subsidy is not a contract win, and a run of similar upgrades). Each shows as withdrawn with its reason, and a correction email went to the committee. The system now checks those cases itself.
+- Some news publishers refuse automated link checks or put articles behind a members' login. From 16 Dec the system leaves out an idea whose only article cannot be opened by a script, unless another article about the same event opens.
+- The pilot window is not confirmed with the course team. The pace target is measured to Fri 18 Dec; the system keeps trading until `PILOT_END_DATE`.

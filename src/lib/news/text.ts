@@ -108,11 +108,15 @@ const JUNK = /(investigation (?:notice|announced)|investor(?:s)? (?:alert|notice
 export const isJunk = (title: string): boolean => JUNK.test(title);
 
 const NAME_STOP = new Set("inc corp corporation company co ltd plc holdings holding group common stock class ordinary shares share the and of de sa nv ag lp trust etf adr new international limited bank banks financial global american united first national energy technologies technology systems services capital resources industries partners enterprises brands health healthcare therapeutics pharmaceuticals systems solutions networks america".split(" "));
-/** Does the headline plausibly talk about the company behind this ticker? Stops a model or a feed from pinning news on the wrong symbol. */
+/** Well-known names a company is reported under that are not in its registered name. */
+const ALIASES: Record<string, string[]> = { GOOGL: ["google", "youtube", "waymo"], GOOG: ["google", "youtube", "waymo"], RTX: ["raytheon", "pratt"], META: ["facebook", "instagram", "whatsapp"], BRK: ["berkshire"], FB: ["facebook"], XOM: ["exxon"], CVX: ["chevron"], DIS: ["disney"], V: ["visa"], MA: ["mastercard"] };
+
+/** Does the headline (and the feed's own summary) plausibly talk about the company behind this ticker? Stops a model or a feed from pinning news on the wrong symbol. Whole words only. */
 export function nameMatches(assetName: string, ticker: string, text: string): boolean {
+  const base = ticker.toUpperCase().split(".")[0];
   const t = ticker.toUpperCase().replace(/[^A-Z]/g, "\\$&");
   if (new RegExp(`(?:\\(|\\$|:\\s*)${t}(?![A-Za-z0-9])`).test(text)) return true;
   const lower = text.toLowerCase();
-  const tokens = assetName.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter((w) => w.length >= 3 && !NAME_STOP.has(w));
-  return tokens.some((w) => new RegExp(`(?<![a-z0-9])${w}`).test(lower));
+  const names = [...assetName.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter((w) => w.length >= 3 && !NAME_STOP.has(w)), ...(ALIASES[base] ?? [])];
+  return names.some((w) => new RegExp(`(?<![a-z0-9])${w}(?:s|es)?(?![a-z0-9])`).test(lower));
 }

@@ -60,7 +60,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             </div>
             <div className="wrap"><ClockStrip /></div>
           </header>
-          <main id="main" className="main">{children}</main>
+          <main id="main" tabIndex={-1} className="main">{children}</main>
           <footer className="footer">
             <div className="wrap footer__in">
               <p className="footer__legal">Paper trading only. No real money. A learning exercise, not investment advice.</p>

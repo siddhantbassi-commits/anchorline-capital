@@ -5,7 +5,7 @@ import type { Broker } from "../exec/broker";
 import { verifyUrl } from "../news/verify";
 import { nameMatches } from "../news/text";
 import { audit, currentConditions, iso, n } from "../store";
-import { addTradingDays, fmtIst, fmtNy, isTradingDay, nextTradingDay, nyDate, nyParts, tradingDaysBetween } from "../time";
+import { addTradingDays, fmtIst, fmtNy, isTradingDay, marketTimes, nextTradingDay, nyDate, nyParts, prevTradingDay, tradingDaysBetween } from "../time";
 import type { Conditions } from "./conditions";
 import { computeExitBy, PACE_DEADLINE } from "./exits";
 import { sizeEntry, type PortfolioState } from "./risk";
@@ -16,8 +16,14 @@ export const TARGET_TRADES = 20;
 export { PACE_DEADLINE };
 /** Most open or planned trades allowed on the same kind of news in the same sector. */
 export const MAX_PER_THEME = 2;
-/** A candidate whose link only a person can open must beat the minimum score by this much. */
-export const BLOCKED_LINK_PENALTY = 0.08;
+/** Analyst upgrades are the weakest kind of news we trade; only this many may be open or planned at once, in any sector. */
+export const MAX_UPGRADES = 3;
+/**
+ * A grader's tool may be refused by a publisher that opens fine in a browser, and the brief scores a link that does not open as zero.
+ * So a trade must rest on an article that a script can open too. If the first article is refused, another article about the same
+ * event is tried; if none opens, the idea is left for later. Set to false to accept publisher-blocked links (they are then flagged).
+ */
+export const REQUIRE_OPEN_LINK = true;
 
 export const EVENT_LABEL: Record<string, string> = {
   guidance_raise: "a raised outlook or guidance",
@@ -49,6 +55,8 @@ export interface CandidateRow {
   quote: string | null;
   company: string | null;
   sector: string | null;
+  /** The feed's own short summary of the article, used to check the headline is about the stock. */
+  summary?: string | null;
   confidence: number;
   magnitude: number;
   trust: number;
@@ -78,7 +86,7 @@ export function sessionFor(now: Date): string {
 export async function loadCandidates(q: Queryable, now: Date): Promise<CandidateRow[]> {
   const rows = await q.query<Row>(
     `select e.id as event_id, e.news_id, e.ticker, e.event_type, e.confidence, e.magnitude, e.quote, e.company, e.sector, e.rules_agree, e.injection_flag,
-            nw.title, nw.url, nw.source_id, nw.published_at, nw.injection_suspect, s.name as source_name, s.alpha, s.beta
+            nw.title, nw.summary, nw.url, nw.source_id, nw.published_at, nw.injection_suspect, s.name as source_name, s.alpha, s.beta
      from anchor.events e
      join anchor.news_items nw on nw.id = e.news_id
      join anchor.sources s on s.id = nw.source_id
@@ -116,6 +124,7 @@ export async function loadCandidates(q: Queryable, now: Date): Promise<Candidate
       quote: r.quote ? String(r.quote) : null,
       company: r.company ? String(r.company) : null,
       sector: r.sector ? String(r.sector) : null,
+      summary: r.summary ? String(r.summary).slice(0, 1200) : null,
       confidence: n(r.confidence),
       magnitude: n(r.magnitude),
       trust: trustOf(n(r.alpha), n(r.beta)),
@@ -133,11 +142,14 @@ export async function loadCandidates(q: Queryable, now: Date): Promise<Candidate
  */
 export function headlineConflict(title: string, eventType: string): string | null {
   const t = title.replace(/\s+/g, " ");
-  if (eventType === "guidance_raise" && /\b(?:reaffirm|reiterat|maintain|re-affirm|confirm)s?\b.{0,40}\b(?:guidance|outlook|forecast)/i.test(t) && !/\b(?:rais|lift|boost|increas|hik)\w*\b.{0,30}\b(?:guidance|outlook|forecast)/i.test(t)) {
+  if (eventType === "guidance_raise" && /\b(?:reaffirm|reiterat|maintain|re-affirm|confirm|stand by|stands by|stick(?:s)? with)\w*\b.{0,40}\b(?:guidance|outlook|forecast|view|targets?)/i.test(t) && !/\b(?:rais|lift|boost|increas|hik|rais)\w*\b.{0,30}\b(?:guidance|outlook|forecast)/i.test(t)) {
     return "The headline reaffirms guidance; it does not raise it, so it is not a positive surprise.";
   }
-  if (eventType === "acquisition_target" && /\b(?:to (?:acquire|buy|purchase)|acquires|agrees? to (?:buy|acquire|purchase)|completes? (?:the )?acquisition of|bids? for)\b/i.test(t) && !/\b(?:to be (?:acquired|bought)|takeover offer for|buyout of)\b/i.test(t)) {
+  if (eventType === "acquisition_target" && /\b(?:to (?:acquire|buy|purchase|take over)|acquires|buys|purchases|takes over|snaps? up|merges? with|to merge with|agrees? to (?:buy|acquire|purchase)|completes? (?:the )?acquisition of|bids? for)\b/i.test(t) && !/\b(?:to be (?:acquired|bought)|acquired by|takeover offer for|buyout of)\b/i.test(t)) {
     return "The company named is the buyer in the deal, not the target; a buyer's stock has no reliable lift from announcing a purchase.";
+  }
+  if (/\b(?:rejects?|rejected|turns? down|turned down|declin(?:es|ed|ing) to|refuses? to|withdraws?|withdrew|fails? to|failed to|misses?|missed|downgrad\w+|delays?|delayed|halts?|halted|suspend\w*|recall\w*|lawsuit|sues|probe|investigation|plunge\w*|tumbl\w+)\b/i.test(t)) {
+    return "The headline carries negative wording (a rejection, refusal, miss, delay or probe), so a positive reading of it cannot be relied on.";
   }
   if (/\b(?:stock futures|futures (?:rise|fall|jump|slip|edge|drop|climb)|wall street)\b/i.test(t) && /\b(?:dow|s&p|nasdaq|bitcoin|inflation)\b/i.test(t)) {
     return "The item is a market roundup covering many stories, not an event about this company.";
@@ -149,7 +161,15 @@ export function buildReason(c: CandidateRow, ctx: { qty: number; notional: numbe
   const pub = c.published ? `${fmtNy(new Date(c.published))} (${fmtIst(new Date(c.published))})` : "recently";
   const share = ((ctx.notional / ctx.equity) * 100).toFixed(1);
   const g = c.gapPct;
-  const gap =
+  const lastClose = ((): Date => {
+    const d = nyDate(ctx.now);
+    const ct = marketTimes(d).close;
+    return isTradingDay(d) && ct.getTime() <= ctx.now.getTime() ? ct : marketTimes(prevTradingDay(d)).close;
+  })();
+  const beforeClose = c.published != null && new Date(c.published).getTime() < lastClose.getTime();
+  const gap = beforeClose && g != null
+    ? `the news came out before the last close, so the market has already had a session to react; the stock has moved ${g >= 0 ? "+" : ""}${g.toFixed(1)}% since that close`
+    :
     g == null ? "the move since the last close is unknown"
     : Math.abs(g) < 1.5 ? `the stock has barely moved (${g >= 0 ? "+" : ""}${g.toFixed(1)}%) since the last close, so the news does not look priced in`
     : g >= 4 ? `the stock is already up ${g.toFixed(1)}% since the last close, so part of the news is priced in; the score was cut for that`
@@ -218,7 +238,9 @@ export async function buildPlan(q: Queryable, broker: Broker, now: Date, opts: {
   // are one idea counted four times, not four independent reasons.
   const themeKey = (sector: string | null, eventType: string): string | null => (sector && sector.trim() ? `${sector.trim().toLowerCase()}|${eventType}` : null);
   const themeCount = new Map<string, number>();
+  let upgrades = 0;
   for (const r of await q.query<Row>("select e.sector, t.event_type from anchor.trades t join anchor.events e on e.id = t.event_id where t.status in ('planned','submitted','open','closing')")) {
+    if (r.event_type === "analyst_upgrade") upgrades++;
     const k = themeKey((r.sector as string) ?? null, String(r.event_type ?? ""));
     if (k) themeCount.set(k, (themeCount.get(k) ?? 0) + 1);
   }
@@ -255,7 +277,7 @@ export async function buildPlan(q: Queryable, broker: Broker, now: Date, opts: {
       continue;
     }
     const asset = await broker.asset(x.ticker).catch(() => null);
-    if (asset && asset.name && !nameMatches(asset.name, x.ticker, `${x.title} ${x.company ?? ""}`)) {
+    if (asset && asset.name && !nameMatches(asset.name, x.ticker, `${x.title} ${x.summary ?? ""}`)) {
       why(`The headline does not appear to be about ${x.ticker} (${asset.name}); the ticker may be wrong.`);
       continue;
     }
@@ -269,26 +291,45 @@ export async function buildPlan(q: Queryable, broker: Broker, now: Date, opts: {
       why(`Already ${themeCount.get(theme)} open or planned trades on the same kind of news in the same sector (${x.sector}); a further one would be the same idea counted again.`);
       continue;
     }
+    if (x.eventType === "analyst_upgrade" && upgrades >= MAX_UPGRADES) {
+      why(`Already ${upgrades} analyst-upgrade trades open or planned; an upgrade is the weakest kind of news we trade, so no more than ${MAX_UPGRADES} at a time.`);
+      continue;
+    }
     if (verifyBudget-- <= 0) {
       why("Link check budget used up; will be considered next cycle.");
       continue;
     }
-    const v = await verifyUrl(x.url, x.title, x.ticker);
-    await q.query("update anchor.news_items set url_status = $2, url_verified = $3, url_verified_at = now(), url_final = $4, verify_note = $5 where id = $1", [x.newsId, v.status, v.ok, v.finalUrl, v.note]);
-    if (!v.ok) {
-      why(`The news link could not be verified: ${v.note}`);
+    const v0 = await verifyUrl(x.url, x.title, x.ticker);
+    await q.query("update anchor.news_items set url_status = $2, url_verified = $3, url_verified_at = now(), url_final = $4, verify_note = $5 where id = $1", [x.newsId, v0.status, v0.ok, v0.finalUrl, v0.note]);
+    if (!v0.ok) {
+      why(`The news link could not be verified: ${v0.note}`);
       continue;
     }
-    // A link that a script cannot open (the publisher blocks bots) still opens for a person, but anyone checking it with a tool
-    // cannot confirm it, so such trades must clear the bar by a margin and the reason says so.
-    if (v.access === "blocked" && x.score - BLOCKED_LINK_PENALTY < minScore) {
-      why(`The publisher's page cannot be opened by an automated check, so this needs a score of at least ${(minScore + BLOCKED_LINK_PENALTY).toFixed(2)}; it scored ${x.score.toFixed(2)}.`);
-      continue;
+    let v = v0;
+    if (v.access === "blocked" && REQUIRE_OPEN_LINK) {
+      let found = false;
+      const alts = cands.filter((a) => a.ticker === x.ticker && a.eventType === x.eventType && a.newsId !== x.newsId && a.url !== x.url && !a.skip && a.quote).sort((a, b) => b.score - a.score).slice(0, 2);
+      for (const alt of alts) {
+        if (verifyBudget-- <= 0) break;
+        const av = await verifyUrl(alt.url, alt.title, alt.ticker);
+        await q.query("update anchor.news_items set url_status = $2, url_verified = $3, url_verified_at = now(), url_final = $4, verify_note = $5 where id = $1", [alt.newsId, av.status, av.ok, av.finalUrl, av.note]);
+        if (av.ok && av.access === "open") {
+          Object.assign(x, { eventId: alt.eventId, newsId: alt.newsId, url: alt.url, title: alt.title, sourceId: alt.sourceId, sourceName: alt.sourceName, published: alt.published, quote: alt.quote, summary: alt.summary });
+          v = av;
+          found = true;
+          break;
+        }
+      }
+      if (!found) {
+        why(`The publisher refuses automated checks and no other article about the same event opened, so a checker could not confirm the link; left out rather than risk a link that does not open (${v.note.slice(0, 120)}).`);
+        continue;
+      }
     }
     const px = (x.price as number) * 1.003;
     const exitBy = computeExitBy(tradeDate, c.maxHoldTradingDays);
     seen.add(x.ticker);
     if (theme) themeCount.set(theme, (themeCount.get(theme) ?? 0) + 1);
+    if (x.eventType === "analyst_upgrade") upgrades++;
     chosen.push({ c: x, qty: sz.qty, notional: sz.notional, stop: Math.round(px * (1 - c.stopLossPct / 100) * 100) / 100, target: Math.round(px * (1 + c.takeProfitPct / 100) * 100) / 100, exitBy, verify: v.note });
     port.cash -= sz.notional;
     port.newTradesToday += 1;

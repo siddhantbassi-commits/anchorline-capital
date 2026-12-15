@@ -129,7 +129,7 @@ async function KarthikBody() {
       </section>
 
       <section id="sources" className="section" aria-labelledby="sources-h">
-        <Head id="sources" title="Sources & learning" lede="Every news source starts at 50% trust. When a trade closes, the source behind it earns or loses trust, and the system gives its next headlines more or less weight." />
+        <Head id="sources" title="Sources & learning" lede="Each news source starts from a trust level set in advance (a little higher for official filings) and moves with results. When a trade closes, the source behind it earns or loses trust, and the system gives its next headlines more or less weight." />
         <div className="grid grid--3">{v.sources.map((s) => <TrustGauge key={s.id} s={s} />)}</div>
         <h3 className="sub sub--space">Recent trust changes</h3>
         <TrustMoves moves={v.trustMoves} />

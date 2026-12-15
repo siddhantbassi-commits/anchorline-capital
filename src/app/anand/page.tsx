@@ -23,14 +23,17 @@ const PLAIN_EXIT: Record<string, string> = {
   conditions_tightened: "Sold because the rules were tightened.",
 };
 
+/** The reason in one plain line: the headline that triggered the trade and who reported it. */
+const why = (t: TradeView, max: number): string => (t.newsTitle ? `Because of the news: \u201C${t.newsTitle.slice(0, max)}\u201D${t.sourceName ? ` (${t.sourceName})` : ""}.` : firstSentence(t.reason, max));
+
 function activity(t: TradeView): { title: string; body: string; meta: string; tone: "gain" | "loss" | "flat" } {
   const name = t.company ?? t.ticker;
   if (t.status === "closed") {
     const r = t.returnPct ?? 0;
-    return { title: `${name}: ${r >= 0 ? "a gain" : "a loss"} of ${Math.abs(r).toFixed(2)}%`, body: `${firstSentence(t.reason, 170)} ${t.exitReason ? PLAIN_EXIT[t.exitReason] ?? "" : ""}`.trim(), meta: `Bought ${fmtDate(t.entryAt)}, sold ${fmtDate(t.exitAt)}${t.pnl != null ? ` · ${fmtSignedUsd(t.pnl, 0)}` : ""}`, tone: tone(t.pnl) };
+    return { title: `${name}: ${r >= 0 ? "a gain" : "a loss"} of ${Math.abs(r).toFixed(2)}%`, body: `${why(t, 170)} ${t.exitReason ? PLAIN_EXIT[t.exitReason] ?? "" : ""}`.trim(), meta: `Bought ${fmtDate(t.entryAt)}, sold ${fmtDate(t.exitAt)}${t.pnl != null ? ` · ${fmtSignedUsd(t.pnl, 0)}` : ""}`, tone: tone(t.pnl) };
   }
-  if (t.status === "open" || t.status === "closing") return { title: `Holding ${name}`, body: firstSentence(t.reason, 190), meta: `Bought ${fmtDate(t.entryAt)} · will be sold by ${fmtDate(t.exitBy)}`, tone: "flat" };
-  if (t.status === "planned" || t.status === "submitted") return { title: `Planned for the open: ${name}`, body: firstSentence(t.reason, 190), meta: fmtDate(t.createdAt), tone: "flat" };
+  if (t.status === "open" || t.status === "closing") return { title: `Holding ${name}`, body: why(t, 190), meta: `Bought ${fmtDate(t.entryAt)} · will be sold by ${fmtDate(t.exitBy)}`, tone: "flat" };
+  if (t.status === "planned" || t.status === "submitted") return { title: `Planned for the open: ${name}`, body: why(t, 190), meta: fmtDate(t.createdAt), tone: "flat" };
   return { title: `Did not buy ${name}`, body: t.note ?? firstSentence(t.reason, 190), meta: fmtDate(t.createdAt), tone: "flat" };
 }
 

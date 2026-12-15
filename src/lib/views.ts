@@ -419,7 +419,9 @@ export async function getPace(q: Queryable, now = new Date()): Promise<PaceView>
   const c = n((await q.query<{ c: number }>("select count(*)::int as c from anchor.trades where status = 'closed'"))[0]?.c);
   const o = n((await q.query<{ c: number }>("select count(*)::int as c from anchor.trades where status in ('open','closing','submitted')"))[0]?.c);
   const today = nyDate(now);
-  const left = today > PACE_DEADLINE ? 0 : Math.max(0, tradingDaysBetween(today, PACE_DEADLINE) + 1);
+  // New entries are only added until 1 PM New York; after that, today no longer counts as a session that can add trades.
+  const entriesClosed = nyParts(now).hh >= 13;
+  const left = today > PACE_DEADLINE ? 0 : Math.max(0, tradingDaysBetween(today, PACE_DEADLINE) + (entriesClosed ? 0 : 1));
   const need = Math.max(0, TARGET_TRADES - c - o);
   return { completed: c, open: o, target: TARGET_TRADES, deadline: PACE_DEADLINE, sessionsLeft: left, onTrack: need === 0 || (left > 0 && need / left <= 3.5), pilotStart: env.pilotStart, pilotEnd: env.pilotEnd };
 }
@@ -468,7 +470,12 @@ export async function getEmails(q: Queryable, limit = 60): Promise<EmailView[]> 
     const note = (e.note as string) ?? null;
     return note && /smtp|greeting|response=|\b4\d\d[- .]\d|ECONN|timed? ?out/i.test(note) ? "The first delivery attempt failed (a temporary mail-server refusal); the system retried." : note;
   };
-  return r.map((e) => ({ id: n(e.id), direction: e.direction as "in" | "out", kind: String(e.kind), from: (e.from_addr as string) ?? null, to: (e.to_addr as string) ?? null, subject: (e.subject as string) ?? null, bodyPreview: String(e.body ?? "").replace(/\s+/g, " ").slice(0, 400), ts: iso(e.ts) as string, status: String(e.status), authorized: e.authorized == null ? null : Boolean(e.authorized), intent: (e.intent as string) ?? null, note: tidy(e) }));
+  // A first delivery attempt that failed and was then sent again is one email, not two.
+  const sent = new Set(r.filter((e) => e.direction === "out" && e.status === "sent").map((e) => `${e.kind}|${e.subject}`));
+  const shown = r.filter((e) => !(e.direction === "out" && e.status === "failed" && sent.has(`${e.kind}|${e.subject}`)));
+  const own = getEnv().smtpUser.toLowerCase();
+  const who = (a: unknown): string | null => (a == null ? null : String(a).toLowerCase() === own ? "Anchorline pilot desk" : (a as string));
+  return shown.map((e) => ({ id: n(e.id), direction: e.direction as "in" | "out", kind: String(e.kind), from: who(e.from_addr), to: who(e.to_addr), subject: (e.subject as string) ?? null, bodyPreview: String(e.body ?? "").replace(/\s+/g, " ").slice(0, 400), ts: iso(e.ts) as string, status: String(e.status), authorized: e.authorized == null ? null : Boolean(e.authorized), intent: (e.intent as string) ?? null, note: tidy(e) }));
 }
 
 export async function getConditionsTimeline(q: Queryable): Promise<ConditionsView[]> {
@@ -506,11 +513,19 @@ export async function getAudit(q: Queryable, limit = 80): Promise<{ ts: string; 
   return r.map((a) => ({ ts: iso(a.ts) as string, kind: String(a.kind), message: String(a.message) }));
 }
 
+/** Adds the live reading as the last point, so the chart and the headline figure agree to the minute. */
+export function withLive(curve: CurvePoint[], live: Pick<LiveState, "source" | "asOf" | "equity">): CurvePoint[] {
+  if (live.source !== "live" || !(live.equity > 0)) return curve;
+  const last = curve[curve.length - 1];
+  if (last && new Date(last.ts).getTime() >= new Date(live.asOf).getTime()) return curve;
+  return [...curve, { ts: live.asOf, equity: live.equity }];
+}
+
 async function computeKarthikView(q: Queryable, now = new Date()): Promise<KarthikView> {
   const [live, curve, pace, trades, plans, sources, trustMoves, conditions, emails, cost, audit, health] = await Promise.all([
     getLive(q, now), getCurve(q), getPace(q, now), getTrades(q), getPlans(q), getSources(q), getTrustMoves(q), getConditionsTimeline(q), getEmails(q), getCost(q), getAudit(q), getHealth(q),
   ]);
-  return { live, curve, pace, trades, plans, sources, trustMoves, conditions, emails, cost, audit, health };
+  return { live, curve: withLive(curve, live), pace, trades, plans, sources, trustMoves, conditions, emails, cost, audit, health };
 }
 
 async function computeAnandView(q: Queryable, now = new Date()): Promise<AnandView> {
@@ -521,7 +536,7 @@ async function computeAnandView(q: Queryable, now = new Date()): Promise<AnandVi
   const wins = closed.filter((t) => (t.returnPct ?? 0) > 0).length;
   const up = live.totalPnl >= 0;
   const headline = `The pilot portfolio is ${up ? "up" : "down"} ${Math.abs(live.totalPnlPct).toFixed(2)}% since the start ($${Math.abs(live.totalPnl).toLocaleString("en-US", { maximumFractionDigits: 0 })} ${up ? "ahead" : "behind"}), with ${pace.completed} trades completed and ${pace.open} open.`;
-  return { live, curve, pace, headline, bestTrade: best, worstTrade: worst, winRatePct: closed.length ? (wins / closed.length) * 100 : null, closedCount: closed.length, recent: trades.slice(0, 6) };
+  return { live, curve: withLive(curve, live), pace, headline, bestTrade: best, worstTrade: worst, winRatePct: closed.length ? (wins / closed.length) * 100 : null, closedCount: closed.length, recent: trades.slice(0, 12) };
 }
 
 async function computeFamilyView(q: Queryable, token: string, now = new Date()): Promise<FamilyView | null> {
@@ -539,7 +554,7 @@ async function computeFamilyView(q: Queryable, token: string, now = new Date()):
   return {
     family: { id: String(f.id), name: String(f.name), contact: String(f.contact), sharePct: n(f.share_pct) },
     live,
-    curve: curve.map((c) => ({ ts: c.ts, equity: c.equity * share })),
+    curve: withLive(curve, live).map((c) => ({ ts: c.ts, equity: c.equity * share })),
     value: live.equity * share,
     invested: live.invested * share,
     pnl: live.totalPnl * share,

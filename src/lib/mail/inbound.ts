@@ -3,7 +3,7 @@ import { getEnv } from "../env";
 import { fallbackRead, readMail, type MailReading } from "../ai/mailread";
 import { cleanText, looksLikeInjection, looksStronglyHostile } from "../news/text";
 import { audit, currentConditions, kvGet, kvSet, n, saveConditions } from "../store";
-import { describeConditions, mergeConditions, type ConditionPatch } from "../strategy/conditions";
+import { describeConditions, INITIAL_CONDITIONS, mergeConditions, type ConditionPatch, type Conditions } from "../strategy/conditions";
 import { nyDate, nyWallToUtc } from "../time";
 import { freshText, isNoReply, looksAutomatic, quotedText, stripEmbeddedReading } from "./text";
 import { fetchNewMail, sendMail, type InboundMail } from "./transport";
@@ -27,21 +27,36 @@ const authFailed = (h: string | null): boolean => !!h && (/(?:dkim|spf|dmarc)=fa
 export interface HandleDeps {
   read?: (subject: string, body: string) => Promise<MailReading>;
   now?: Date;
+  /** Last allowed attempt: if the language model is down, the plain-rules reader is used even when it understands nothing. */
+  lastChance?: boolean;
 }
 
 export async function handleInbound(q: Queryable, mail: InboundMail, deps: HandleDeps = {}): Promise<HandleResult> {
   const env = getEnv();
   const now = deps.now ?? new Date();
+  // A message that was only recorded (status 'new') but never finished is retried, so a crash or timeout in the middle cannot lose an instruction.
+  // One that is finished, or is being worked on right now, is not repeated.
+  let reuseId: number | null = null;
   if (mail.messageId) {
-    const dup = await q.query("select 1 from anchor.emails where direction = 'in' and message_id = $1", [mail.messageId]);
-    if (dup.length) return { status: "duplicate", note: "Already processed." };
+    const ex = await q.query<{ id: number; status: string }>("select id, status from anchor.emails where direction = 'in' and message_id = $1 order by id", [mail.messageId]);
+    if (ex.some((r) => r.status !== "new")) return { status: "duplicate", note: "Already processed." };
+    if (ex.length) {
+      const claim = await kvGet<{ at: string }>(q, `mailclaim:${mail.messageId}`);
+      if (claim && now.getTime() - Date.parse(claim.at) < 180_000) return { status: "duplicate", note: "in progress" };
+      reuseId = n(ex[0].id);
+    }
   }
   const body = freshText(mail.text);
-  const rec = await q.query<{ id: number }>(
-    "insert into anchor.emails (direction, kind, message_id, in_reply_to, from_addr, to_addr, subject, body, ts, status) values ('in','inbound',$1,$2,$3,$4,$5,$6,$7,'new') returning id",
-    [mail.messageId, mail.inReplyTo, mail.from, mail.to, mail.subject.slice(0, 300), body, mail.date.toISOString()],
-  );
-  const id = n(rec[0].id);
+  let id: number;
+  if (reuseId != null) id = reuseId;
+  else {
+    const rec = await q.query<{ id: number }>(
+      "insert into anchor.emails (direction, kind, message_id, in_reply_to, from_addr, to_addr, subject, body, ts, status) values ('in','inbound',$1,$2,$3,$4,$5,$6,$7,'new') returning id",
+      [mail.messageId, mail.inReplyTo, mail.from, mail.to, mail.subject.slice(0, 300), body, mail.date.toISOString()],
+    );
+    id = n(rec[0].id);
+  }
+  if (mail.messageId) await kvSet(q, `mailclaim:${mail.messageId}`, { at: now.toISOString() });
   const finish = async (status: string, note: string, extra: { authorized?: boolean | null; intent?: string | null; applied?: unknown } = {}): Promise<void> => {
     await q.query("update anchor.emails set status = $2, note = $3, authorized = $4, intent = $5, applied = $6 where id = $1", [id, status, note.slice(0, 600), extra.authorized ?? null, extra.intent ?? null, extra.applied === undefined ? null : JSON.stringify(extra.applied)]);
   };
@@ -69,10 +84,15 @@ export async function handleInbound(q: Queryable, mail: InboundMail, deps: Handl
   let reading: MailReading;
   let usedFallback = false;
   try {
-    reading = await (deps.read ?? ((s, b) => readMail(q, s, b, nyDate(now))))(mail.subject, forModel);
+    const inForce = await currentConditions(q, now);
+    const rulesText = `Now: ${describeConditions(inForce.params).join("; ")}. Last change: ${inForce.summary}. Original rules: ${describeConditions(INITIAL_CONDITIONS).join("; ")}.`;
+    reading = await (deps.read ?? ((s, b) => readMail(q, s, b, nyDate(now), rulesText)))(mail.subject, forModel);
   } catch {
     reading = fallbackRead(mail.subject, embedded.text);
     usedFallback = true;
+    // The model is down and the plain-rules reader found nothing to act on: leave the message to be tried again in a minute rather than losing it.
+    const understood = Object.keys(reading.changes).length > 0 || !!reading.style || !!reading.liquidate?.all || (reading.liquidate?.tickers.length ?? 0) > 0;
+    if (!understood && !deps.lastChance && !deps.read) throw new Error("The language model was unavailable and the plain-rules reader found nothing to act on; will try again.");
   }
   // Code-side safety net: instruction-like text the reader failed to list is still noted, and never applied beyond typed fields.
   // It only speaks up when the message holds nothing else to act on, so a genuine instruction that merely uses a phrase
@@ -100,10 +120,13 @@ export async function handleInbound(q: Queryable, mail: InboundMail, deps: Handl
   } else if (wantsChange) {
     let effectiveFrom = now;
     if (reading.effective_date && /^\d{4}-\d{2}-\d{2}$/.test(reading.effective_date) && reading.effective_date > nyDate(now)) effectiveFrom = nyWallToUtc(reading.effective_date, 9, 30);
-    const merged = mergeConditions(cur.params, patch);
+    // A change that starts later builds on whatever will be in force then (including earlier changes still waiting to start), not on today's rules.
+    const basis = effectiveFrom > now ? await currentConditions(q, effectiveFrom) : cur;
+    const merged = mergeConditions(basis.params, patch);
     for (const a of merged.adjusted) notApplied.push(a);
     if (merged.changes.length > 0) {
       const version = await saveConditions(q, merged.next, `${merged.changes.join(" ")}`, "email", id, effectiveFrom);
+      if (effectiveFrom <= now) await carryIntoQueued(q, cur.params, patch, id, now);
       lines.push(`Conditions version ${version} ${effectiveFrom > now ? `starts at the US open on ${nyDate(effectiveFrom)}` : "is in force now"}:`);
       for (const c of merged.changes) lines.push(` - ${c}`);
       applied = { version, changes: merged.changes, effectiveFrom: effectiveFrom.toISOString() };
@@ -171,18 +194,48 @@ export async function handleInbound(q: Queryable, mail: InboundMail, deps: Handl
   return { status, note: reading.summary };
 }
 
+/**
+ * An immediate change must not be undone by a change that was already waiting to start. Each waiting version gets the same
+ * change, but only for settings it did not itself decide (its value still equals today's), so a deliberate later value stays.
+ */
+async function carryIntoQueued(q: Queryable, before: Record<string, unknown>, patch: ConditionPatch, emailId: number, now: Date): Promise<void> {
+  const queued = await q.query<{ version: number; effective_from: Date | string; params: Record<string, unknown> }>("select version, effective_from, params from anchor.conditions where effective_from > $1 order by version", [now.toISOString()]);
+  for (const qv of queued) {
+    const own: ConditionPatch = {};
+    for (const [k, v] of Object.entries(patch)) if (JSON.stringify((qv.params as Record<string, unknown>)[k]) === JSON.stringify(before[k])) (own as Record<string, unknown>)[k] = v;
+    if (Object.keys(own).length === 0) continue;
+    const m = mergeConditions({ ...INITIAL_CONDITIONS, ...(qv.params as object) } as Conditions, own);
+    if (m.changes.length) await saveConditions(q, m.next, `${m.changes.join(" ")} (carried into the change that starts ${nyDate(new Date(qv.effective_from))})`, "email", emailId, new Date(qv.effective_from));
+  }
+}
+
 /** Reads new mail and handles each message. The IMAP position is remembered so a message is never processed twice. */
 export async function processInbox(q: Queryable, now = new Date()): Promise<{ fetched: number; handled: HandleResult[] }> {
   const cursor = await kvGet<{ uid: number }>(q, "imap_uid");
   const { mails, maxUid } = await fetchNewMail(cursor?.uid ?? null);
   const handled: HandleResult[] = [];
+  // The position only moves past a message once it has been handled. A failure is tried again on the next minute, up to three times.
+  let cursorTo = maxUid;
   for (const m of mails) {
+    const failKey = `mail_fail:${m.uid}`;
+    const fails = (await kvGet<{ n: number }>(q, failKey))?.n ?? 0;
     try {
-      handled.push(await handleInbound(q, m, { now }));
+      const r = await handleInbound(q, m, { now, lastChance: fails >= 2 });
+      handled.push(r);
+      if (r.status === "duplicate" && r.note === "in progress") {
+        cursorTo = m.uid - 1;
+        break;
+      }
     } catch (e) {
-      await audit(q, "email", `Failed to process an email: ${e instanceof Error ? e.message.slice(0, 200) : String(e)}`);
+      await audit(q, "email", `Failed to process an email (attempt ${fails + 1} of 3): ${e instanceof Error ? e.message.slice(0, 200) : String(e)}`);
+      await kvSet(q, failKey, { n: fails + 1 });
+      if (m.messageId) await kvSet(q, `mailclaim:${m.messageId}`, { at: new Date(0).toISOString() });
+      if (fails + 1 < 3) {
+        cursorTo = m.uid - 1;
+        break;
+      }
     }
   }
-  if (maxUid > (cursor?.uid ?? 0)) await kvSet(q, "imap_uid", { uid: maxUid });
+  if (cursorTo > (cursor?.uid ?? 0)) await kvSet(q, "imap_uid", { uid: cursorTo });
   return { fetched: mails.length, handled };
 }
