@@ -214,3 +214,29 @@ describe("pre-open self-review", () => {
   });
 });
 
+describe("built-in self-check in the health alerts", () => {
+  it("says nothing before the events are due, and names each missed event once they are", async () => {
+    const { getHealth } = await import("@/lib/views");
+    const early = await getHealth(db, new Date("2026-12-16T12:00:00Z")); // 07:00 NY Wed
+    expect(early.alerts.filter((a) => /plan|pre-open|not sent at the open|resting stop/.test(a))).toEqual([]);
+    const late = await getHealth(db, new Date("2026-12-16T15:30:00Z")); // 10:30 NY Wed, nothing has happened
+    expect(late.alerts.join(" | ")).toMatch(/No plan exists for today/);
+    expect(late.alerts.join(" | ")).toMatch(/pre-open review has not run/);
+    const plan = await db.query<{ id: number }>("insert into anchor.plans (trade_date, status, summary) values ('2026-12-16','planned','x') returning id");
+    await db.query("insert into anchor.trades (ticker, plan_id, status, qty, reason, conditions_version) values ('LATE',$1,'planned',5,'r',1)", [plan[0].id]);
+    await db.query("insert into anchor.trades (ticker, status, qty, entry_at, entry_price, stop_price, exit_by, reason, conditions_version) values ('BARE','open',5,'2026-12-16T14:40:00Z',10,9,'2026-12-18','r',1)");
+    await db.query("insert into anchor.job_runs (job, key, finished_at, ok) values ('preopen','2026-12-16', now(), true)");
+    const a = (await getHealth(db, new Date("2026-12-16T15:30:00Z"))).alerts.join(" | ");
+    expect(a).not.toMatch(/No plan exists/);
+    expect(a).not.toMatch(/pre-open review has not run/);
+    expect(a).toMatch(/1 planned trade was not sent at the open/);
+    expect(a).toMatch(/1 open position has no resting stop/);
+  });
+  it("flags a position held past its last allowed day", async () => {
+    const { getHealth } = await import("@/lib/views");
+    await db.query("insert into anchor.trades (ticker, status, qty, entry_at, entry_price, stop_price, exit_by, reason, conditions_version) values ('OLDIE','open',5,'2026-12-15T14:40:00Z',10,9,'2026-12-17','r',1)");
+    expect((await getHealth(db, new Date("2026-12-18T15:00:00Z"))).alerts.join(" | ")).toMatch(/OLDIE has been held longer than 3 trading days/);
+    expect((await getHealth(db, new Date("2026-12-17T15:00:00Z"))).alerts.join(" | ")).not.toMatch(/OLDIE/);
+  });
+});
+

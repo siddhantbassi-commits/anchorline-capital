@@ -503,7 +503,7 @@ export async function getConditionsTimeline(q: Queryable): Promise<ConditionsVie
   return r.map((c) => ({ version: n(c.version), effectiveFrom: iso(c.effective_from) as string, summary: String(c.summary), source: String(c.source), lines: describeConditions(c.params as never) }));
 }
 
-export async function getHealth(q: Queryable): Promise<HealthView> {
+export async function getHealth(q: Queryable, at: Date = new Date()): Promise<HealthView> {
   const kv = async (k: string): Promise<string | null> => iso((await q.query<Row>("select updated_at from anchor.kv where key = $1", [k]))[0]?.updated_at);
   const src = await q.query<Row>("select last_fetch_ok from anchor.sources where enabled = true");
   const alerts: string[] = [];
@@ -519,12 +519,32 @@ export async function getHealth(q: Queryable): Promise<HealthView> {
   if (failed > 0) alerts.push(`${failed} order${failed > 1 ? "s were" : " was"} refused by the broker in the last 24 hours; see the audit log.`);
   const stuck = n((await q.query<{ c: number }>("select count(*)::int c from anchor.trades where status = 'submitted' and updated_at < now() - interval '15 minutes'"))[0]?.c);
   if (stuck > 0) alerts.push(`${stuck} buy order${stuck > 1 ? "s have" : " has"} not filled for over 15 minutes.`);
-  const nowNy = nyParts(new Date());
-  const today = nyDate(new Date());
-  if (isTradingDay(today) && today >= getEnv().pilotStart && today <= getEnv().pilotEnd && nowNy.hh * 60 + nowNy.mm >= 8 * 60 + 45 && nowNy.hh < 20) {
+  const nowNy = nyParts(at);
+  const today = nyDate(at);
+  const minute = nowNy.hh * 60 + nowNy.mm;
+  const inPilot = isTradingDay(today) && today >= getEnv().pilotStart && today <= getEnv().pilotEnd;
+  if (inPilot && minute >= 8 * 60 + 45 && nowNy.hh < 20) {
     const sent = (await q.query<Row>("select report_sent_at from anchor.plans where trade_date = $1", [today]))[0]?.report_sent_at;
     if (!sent) alerts.push("Today's daily report has not been sent yet.");
   }
+  // Built-in self-check: the day's run of events, each checked at the time it should have happened.
+  if (inPilot) {
+    const count = async (sql: string, params: unknown[] = []): Promise<number> => n((await q.query<{ c: number }>(sql, params))[0]?.c);
+    if (minute >= 8 * 60 + 50 && minute < 16 * 60 && (await count("select count(*)::int c from anchor.plans where trade_date = $1", [today])) === 0) alerts.push("No plan exists for today (not even a quiet-day plan).");
+    if (minute >= 9 * 60 + 40 && minute < 16 * 60 && (await count("select count(*)::int c from anchor.job_runs where job = 'preopen' and key = $1 and finished_at is not null", [today])) === 0) alerts.push("The 9:20 AM pre-open review has not run today.");
+    if (minute >= 9 * 60 + 50 && minute < 16 * 60) {
+      const left = await count("select count(*)::int c from anchor.trades t join anchor.plans p on p.id = t.plan_id where t.status = 'planned' and p.trade_date = $1", [today]);
+      if (left > 0) alerts.push(`${left} planned trade${left > 1 ? "s were" : " was"} not sent at the open and ${left > 1 ? "are" : "is"} still waiting.`);
+    }
+    if (minute >= 9 * 60 + 55 && minute < 16 * 60) {
+      const bare = await count("select count(*)::int c from anchor.trades where status = 'open' and protective_order_id is null");
+      if (bare > 0) alerts.push(`${bare} open position${bare > 1 ? "s have" : " has"} no resting stop at the broker yet (it is placed again every minute).`);
+    }
+  }
+  const maxHold = (await currentConditions(q, at)).params.maxHoldTradingDays;
+  const openRows = await q.query<Row>("select ticker, entry_at from anchor.trades where status in ('open','closing') and entry_at is not null");
+  const over = openRows.filter((r) => tradingDaysBetween(nyDate(new Date(iso(r.entry_at) as string)), today) + 1 > maxHold && !(minute < 9 * 60 + 30));
+  if (over.length > 0) alerts.push(`${over.map((r) => String(r.ticker)).join(", ")} ${over.length > 1 ? "have" : "has"} been held longer than ${maxHold} trading days.`);
   return { lastTickAt: lastTick, lastIngestAt: await kv("last_ingest"), lastReportAt: iso((await q.query<Row>("select max(report_sent_at) as t from anchor.plans"))[0]?.t), sourcesOk: ok, sourcesTotal: src.length, alerts };
 }
 
