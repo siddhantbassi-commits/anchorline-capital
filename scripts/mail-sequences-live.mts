@@ -8,7 +8,10 @@
 import fs from "node:fs";
 for (const l of fs.readFileSync(".env.local", "utf8").split("\n")) {
   const i = l.indexOf("=");
-  if (i > 0 && !l.startsWith("#") && l.slice(0, i) === "GEMINI_API_KEY") process.env.GEMINI_API_KEY = l.slice(i + 1).trim().replace(/^"|"$/g, "");
+  if (i > 0 && !l.startsWith("#")) {
+    const k = l.slice(0, i);
+    if (k === "GEMINI_API_KEY") process.env[k] = l.slice(i + 1).trim().replace(/^"|"$/g, "");
+  }
 }
 process.env.SMTP_USER = "pilot@example.org";
 process.env.SMTP_APP_PASSWORD = "x";
