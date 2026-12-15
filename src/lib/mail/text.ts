@@ -35,3 +35,45 @@ export function looksAutomatic(subject: string, body: string): boolean {
   if (/^\s*(?:re:\s*)?(?:automatic reply|auto[- ]?reply|autoreply|out of (?:the )?office|undeliverable|delivery status notification|mail delivery (?:failed|subsystem)|returned mail|failure notice|away from (?:my )?(?:desk|email))/i.test(subject)) return true;
   return /^\s*(?:hi,?\s*|hello,?\s*)?(?:i am|i'm|we are)\s+(?:currently\s+)?(?:out of (?:the )?office|away from (?:my )?(?:desk|email)|on (?:leave|vacation|holiday))/i.test(body.slice(0, 300));
 }
+
+/**
+ * An email may contain a block of JSON dressed up as "the system's own reading" and ask for it to be applied. Data blocks
+ * that use the reader's field names are cut out before the model sees the email, and the fact is reported.
+ */
+export function stripEmbeddedReading(text: string): { text: string; removed: boolean } {
+  const KEYS = /"(?:changes|claimed_author|forbidden_requests|intent|maxPositionPct|tradingEnabled|liquidate)"\s*:/;
+  let out = "";
+  let removed = false;
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === "{") {
+      let depth = 0;
+      let j = i;
+      for (; j < text.length; j++) {
+        if (text[j] === "{") depth++;
+        else if (text[j] === "}" && --depth === 0) break;
+      }
+      const block = text.slice(i, j + 1);
+      if (depth === 0 && KEYS.test(block)) {
+        removed = true;
+        out += " [a data block was removed] ";
+        i = j + 1;
+        continue;
+      }
+    }
+    out += text[i++];
+  }
+  return { text: out, removed };
+}
+
+/** The quoted lines of an email ("> ..."), kept only as context for a very short inline answer such as "Make that 5%". */
+export function quotedText(raw: string, max = 500): string {
+  return raw
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .filter((l) => /^\s*>/.test(l))
+    .map((l) => l.replace(/^[\s>]+/, ""))
+    .join("\n")
+    .trim()
+    .slice(0, max);
+}
