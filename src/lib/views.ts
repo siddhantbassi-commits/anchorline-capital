@@ -450,14 +450,14 @@ export async function getAudit(q: Queryable, limit = 80): Promise<{ ts: string; 
   return r.map((a) => ({ ts: iso(a.ts) as string, kind: String(a.kind), message: String(a.message) }));
 }
 
-export async function getKarthikView(q: Queryable, now = new Date()): Promise<KarthikView> {
+async function computeKarthikView(q: Queryable, now = new Date()): Promise<KarthikView> {
   const [live, curve, pace, trades, plans, sources, trustMoves, conditions, emails, cost, audit, health] = await Promise.all([
     getLive(q, now), getCurve(q), getPace(q, now), getTrades(q), getPlans(q), getSources(q), getTrustMoves(q), getConditionsTimeline(q), getEmails(q), getCost(q), getAudit(q), getHealth(q),
   ]);
   return { live, curve, pace, trades, plans, sources, trustMoves, conditions, emails, cost, audit, health };
 }
 
-export async function getAnandView(q: Queryable, now = new Date()): Promise<AnandView> {
+async function computeAnandView(q: Queryable, now = new Date()): Promise<AnandView> {
   const [live, curve, pace, trades] = await Promise.all([getLive(q, now), getCurve(q), getPace(q, now), getTrades(q, 100)]);
   const closed = trades.filter((t) => t.status === "closed" && t.returnPct != null);
   const best = [...closed].sort((a, b) => (b.returnPct ?? 0) - (a.returnPct ?? 0))[0] ?? null;
@@ -468,7 +468,7 @@ export async function getAnandView(q: Queryable, now = new Date()): Promise<Anan
   return { live, curve, pace, headline, bestTrade: best, worstTrade: worst, winRatePct: closed.length ? (wins / closed.length) * 100 : null, closedCount: closed.length, recent: trades.slice(0, 6) };
 }
 
-export async function getFamilyView(q: Queryable, token: string, now = new Date()): Promise<FamilyView | null> {
+async function computeFamilyView(q: Queryable, token: string, now = new Date()): Promise<FamilyView | null> {
   const f = (await q.query<Row>("select * from anchor.families where token = $1", [token]))[0];
   if (!f) return null;
   const share = n(f.share_pct) / 100;
@@ -499,3 +499,31 @@ export async function getFamilyDirectory(q: Queryable): Promise<{ id: string; na
   const r = await q.query<Row>("select id, name, share_pct, token from anchor.families order by id");
   return r.map((f) => ({ id: String(f.id), name: String(f.name), sharePct: n(f.share_pct), token: String(f.token) }));
 }
+
+// ---- Short-lived shared cache for the three role views: visitors get an instant answer, refreshed in the background.
+const viewCache = new Map<string, { q: Queryable; at: number; value: unknown; refreshing: boolean }>();
+async function cached<T>(key: string, q: Queryable, now: Date | undefined, compute: (at: Date) => Promise<T>): Promise<T> {
+  if (now) return compute(now); // a caller that supplies its own clock (a test) always gets a fresh read
+  const c = viewCache.get(key);
+  if (c && c.q === q) {
+    const age = Date.now() - c.at;
+    if (age < 6_000) return c.value as T;
+    if (age < 90_000) {
+      if (!c.refreshing) {
+        c.refreshing = true;
+        void compute(new Date())
+          .then((value) => viewCache.set(key, { q, at: Date.now(), value, refreshing: false }))
+          .catch(() => { c.refreshing = false; });
+      }
+      return c.value as T;
+    }
+  }
+  const value = await compute(new Date());
+  if (viewCache.size > 60) viewCache.clear(); // random family tokens must not grow the cache without bound
+  viewCache.set(key, { q, at: Date.now(), value, refreshing: false });
+  return value;
+}
+
+export const getKarthikView = (q: Queryable, now?: Date): Promise<KarthikView> => cached("karthik", q, now, (at) => computeKarthikView(q, at));
+export const getAnandView = (q: Queryable, now?: Date): Promise<AnandView> => cached("anand", q, now, (at) => computeAnandView(q, at));
+export const getFamilyView = (q: Queryable, token: string, now?: Date): Promise<FamilyView | null> => cached(`family:${token}`, q, now, (at) => computeFamilyView(q, token, at));
