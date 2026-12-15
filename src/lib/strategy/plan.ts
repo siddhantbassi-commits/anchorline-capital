@@ -14,6 +14,10 @@ import { effectiveMinScore, EVENT_PRIORS, scoreCandidate, trustOf } from "./scor
 /** The number of completed trades the committee needs, and the last day we promise to have reached it by (the safe reading of the window). */
 export const TARGET_TRADES = 20;
 export { PACE_DEADLINE };
+/** Most open or planned trades allowed on the same kind of news in the same sector. */
+export const MAX_PER_THEME = 2;
+/** A candidate whose link only a person can open must beat the minimum score by this much. */
+export const BLOCKED_LINK_PENALTY = 0.08;
 
 export const EVENT_LABEL: Record<string, string> = {
   guidance_raise: "a raised outlook or guidance",
@@ -210,6 +214,15 @@ export async function buildPlan(q: Queryable, broker: Broker, now: Date, opts: {
   const avgVol = tickers.length ? await broker.avgDollarVolume(tickers).catch(() => ({} as Record<string, number>)) : {};
   const port: PortfolioState = { equity: account.equity, cash: account.cash, positions: positions.map((p) => ({ ticker: p.symbol.toUpperCase(), qty: p.qty, marketValue: p.marketValue })), newTradesToday: todays };
 
+  // No more than MAX_PER_THEME trades riding the same kind of news in the same sector at once: four analyst upgrades on hotel REITs
+  // are one idea counted four times, not four independent reasons.
+  const themeKey = (sector: string | null, eventType: string): string | null => (sector && sector.trim() ? `${sector.trim().toLowerCase()}|${eventType}` : null);
+  const themeCount = new Map<string, number>();
+  for (const r of await q.query<Row>("select e.sector, t.event_type from anchor.trades t join anchor.events e on e.id = t.event_id where t.status in ('planned','submitted','open','closing')")) {
+    const k = themeKey((r.sector as string) ?? null, String(r.event_type ?? ""));
+    if (k) themeCount.set(k, (themeCount.get(k) ?? 0) + 1);
+  }
+
   const ranked = [...cands].sort((a, b) => b.score - a.score);
   const chosen: { c: CandidateRow; qty: number; notional: number; stop: number; target: number; exitBy: string; verify: string }[] = [];
   const skipped: { ticker: string; title: string; score: number; why: string }[] = [];
@@ -251,6 +264,11 @@ export async function buildPlan(q: Queryable, broker: Broker, now: Date, opts: {
       why(sz.blocks.join(" "));
       continue;
     }
+    const theme = themeKey(x.sector, x.eventType);
+    if (theme && (themeCount.get(theme) ?? 0) >= MAX_PER_THEME) {
+      why(`Already ${themeCount.get(theme)} open or planned trades on the same kind of news in the same sector (${x.sector}); a further one would be the same idea counted again.`);
+      continue;
+    }
     if (verifyBudget-- <= 0) {
       why("Link check budget used up; will be considered next cycle.");
       continue;
@@ -261,9 +279,16 @@ export async function buildPlan(q: Queryable, broker: Broker, now: Date, opts: {
       why(`The news link could not be verified: ${v.note}`);
       continue;
     }
+    // A link that a script cannot open (the publisher blocks bots) still opens for a person, but anyone checking it with a tool
+    // cannot confirm it, so such trades must clear the bar by a margin and the reason says so.
+    if (v.access === "blocked" && x.score - BLOCKED_LINK_PENALTY < minScore) {
+      why(`The publisher's page cannot be opened by an automated check, so this needs a score of at least ${(minScore + BLOCKED_LINK_PENALTY).toFixed(2)}; it scored ${x.score.toFixed(2)}.`);
+      continue;
+    }
     const px = (x.price as number) * 1.003;
     const exitBy = computeExitBy(tradeDate, c.maxHoldTradingDays);
     seen.add(x.ticker);
+    if (theme) themeCount.set(theme, (themeCount.get(theme) ?? 0) + 1);
     chosen.push({ c: x, qty: sz.qty, notional: sz.notional, stop: Math.round(px * (1 - c.stopLossPct / 100) * 100) / 100, target: Math.round(px * (1 + c.takeProfitPct / 100) * 100) / 100, exitBy, verify: v.note });
     port.cash -= sz.notional;
     port.newTradesToday += 1;

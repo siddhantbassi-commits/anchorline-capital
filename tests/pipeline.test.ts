@@ -98,7 +98,7 @@ describe("plan, execute, reconcile, exit, learn", () => {
     await buildPlan(db, broker, new Date("2026-12-15T13:00:00Z"));
     const cond = await currentConditions(db);
     const { saveConditions } = await import("@/lib/store");
-    await saveConditions(db, { ...cond.params, tradingEnabled: false }, "paused", "email", null);
+    await saveConditions(db, { ...cond.params, tradingEnabled: false }, "paused", "email", null, new Date("2026-12-15T13:30:00Z"));
     const rep = await executePlan(db, broker, new Date("2026-12-15T14:40:00Z"));
     expect(rep.placed).toBe(0);
     expect(broker.orders.length).toBe(0);

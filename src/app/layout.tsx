@@ -68,6 +68,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 <Link href="/karthik">Karthik</Link>
                 <Link href="/family">Families</Link>
                 <Link href="/anand">Mr Anand</Link>
+                <Link href="/how">How it decides</Link>
                 <a href="/api/health">System health</a>
               </nav>
               <p className="footer__commit">Deployed commit <code>{commit ? commit.slice(0, 7) : "not set"}</code></p>

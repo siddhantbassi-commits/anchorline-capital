@@ -159,6 +159,14 @@ function TradeDetail({ r }: { r: TradeRow }) {
         ) : (
           <p className="muted">No article link was recorded for this trade.</p>
         )}
+        {t.linkCheck && (
+          <p className={`linkcheck linkcheck--${t.linkCheck.ok ? (t.linkCheck.access === "blocked" ? "blocked" : "ok") : "bad"}`}>
+            <b>Link check{t.linkCheck.at ? `, ${fmtDateTime(t.linkCheck.at)}` : ""}:</b>{" "}
+            {t.linkCheck.status != null ? `HTTP ${t.linkCheck.status}. ` : ""}
+            {t.linkCheck.access === "blocked" ? "The publisher blocks automated checks but the article opens normally in a browser. " : ""}
+            {t.linkCheck.note ?? ""}
+          </p>
+        )}
       </section>
       <section>
         <h4>The facts</h4>

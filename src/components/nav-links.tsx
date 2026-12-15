@@ -8,6 +8,7 @@ const LINKS = [
   { href: "/karthik", label: "Karthik" },
   { href: "/family", label: "Families" },
   { href: "/anand", label: "Mr Anand" },
+  { href: "/how", label: "Rules" },
 ];
 
 export function NavLinks() {

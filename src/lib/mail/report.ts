@@ -4,7 +4,7 @@ import type { Broker } from "../exec/broker";
 import { currentConditions, iso, kvGet, kvSet, n, nn } from "../store";
 import { describeConditions } from "../strategy/conditions";
 import { PACE_DEADLINE, TARGET_TRADES } from "../strategy/plan";
-import { fmtIst, fmtNy, nyWallToUtc } from "../time";
+import { fmtIst, fmtNy, nyDate, nyWallToUtc, tradingDaysBetween } from "../time";
 import { sendMail } from "./transport";
 
 const usd = (v: number, d = 0): string => `${v < 0 ? "-" : ""}$${Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d })}`;
@@ -93,6 +93,12 @@ export function renderReport(d: ReportData, now: Date, appUrl: string): { subjec
   h("Where we stand");
   p(`Portfolio ${usd(d.equity)} (${pct(d.totalPct)} since the start, ${usd(d.totalPnl)}); yesterday ${usd(d.dayChange)}. Cash ${usd(d.cash)}.`);
   p(`Completed trades: ${d.pace.done} of ${TARGET_TRADES} needed by ${PACE_DEADLINE}; ${d.pace.open} open.`);
+  {
+    const today = nyDate(now);
+    const left = today > PACE_DEADLINE ? 0 : Math.max(0, tradingDaysBetween(today, PACE_DEADLINE) + 1);
+    const need = Math.max(0, TARGET_TRADES - d.pace.done - d.pace.open);
+    if (need > 0) p(left > 0 ? `Pace: ${need} more trades would be needed over ${left} remaining trading day${left === 1 ? "" : "s"} to reach ${TARGET_TRADES}. The minimum score eases only a little when behind; a trade still needs a verified link and a checkable reason, so the target may be missed rather than met with weak trades.` : `Pace: the target of ${TARGET_TRADES} trades by ${PACE_DEADLINE} has passed with ${d.pace.done} completed and ${d.pace.open} still open.`);
+  }
   for (const a of d.alerts) li(`Note: ${a}`);
 
   h("Today's plan");

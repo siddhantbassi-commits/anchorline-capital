@@ -10,6 +10,8 @@ export interface VerifyResult {
   status: number | null;
   finalUrl: string | null;
   note: string;
+  /** "open": we opened the page and the headline matched. "blocked": the publisher refuses automated checks, so a person can open it but a script cannot confirm it. */
+  access?: "open" | "blocked";
 }
 
 /** Publishers that answer automated requests with 401/403/429 but whose article links open normally in a browser. */
@@ -43,7 +45,7 @@ export async function verifyUrl(url: string, title: string, ticker: string | nul
       // A bot block is not evidence the page is gone, but only publishers we recognise get that benefit of the doubt.
       if (GENERIC_URL.test(new URL(finalUrl).pathname)) return { ok: false, status: r.status, finalUrl, note: "The link goes to a general stock or newsroom page, not to the article." };
       if (!BOT_BLOCKED_OK.test(new URL(finalUrl).hostname) && !BOT_BLOCKED_OK.test(host)) return { ok: false, status: r.status, finalUrl, note: `HTTP ${r.status} and the publisher is not one we recognise, so the article could not be confirmed.` };
-      return { ok: true, status: r.status, finalUrl, note: `The publisher blocks automated checks (HTTP ${r.status}), so the page content could not be compared; the link is the publisher's own article address from the news feed.` };
+      return { ok: true, status: r.status, finalUrl, note: `The publisher blocks automated checks (HTTP ${r.status}), so the page content could not be compared; the link is the publisher's own article address from the news feed.`, access: "blocked" };
     }
     if (r.status < 200 || r.status >= 300) return { ok: false, status: r.status, finalUrl, note: `HTTP ${r.status}.` };
     const type = r.headers.get("content-type") ?? "";
@@ -74,7 +76,7 @@ export async function verifyUrl(url: string, title: string, ticker: string | nul
     const titleOk = want.length >= 2 && inTitle >= Math.max(2, Math.ceil(want.length * 0.5));
     if (GENERIC_URL.test(new URL(finalUrl).pathname + new URL(finalUrl).search)) return { ok: false, status: r.status, finalUrl, note: "The link goes to a general stock or newsroom page, not to the article." };
     if (!titleOk && !phrase) return { ok: false, status: r.status, finalUrl, note: `The page opened (HTTP ${r.status}) but its title does not match the headline: ${inTitle} of ${want.length} headline words in the page title${inBody ? `, ${inBody} elsewhere on the page` : ""}.` };
-    return { ok: true, status: r.status, finalUrl, note: `Opened (HTTP ${r.status}); the page title matches the headline (${inTitle} of ${want.length} words${phrase ? ", exact phrase found" : ""}).` };
+    return { ok: true, status: r.status, finalUrl, note: `Opened (HTTP ${r.status}); the page title matches the headline (${inTitle} of ${want.length} words${phrase ? ", exact phrase found" : ""}).`, access: "open" };
   } catch (e) {
     return { ok: false, status: null, finalUrl: null, note: `Could not open the link: ${e instanceof Error ? e.message : String(e)}` };
   }

@@ -89,6 +89,8 @@ export interface TradeView {
   conditionsVersion: number | null;
   note: string | null;
   createdAt: string;
+  /** What happened when the news link was opened before the trade was planned. */
+  linkCheck: { ok: boolean; status: number | null; at: string | null; note: string | null; access: "open" | "blocked" | "unknown" } | null;
 }
 
 export interface SourceView {
@@ -372,10 +374,11 @@ const tradeFrom = (r: Row): TradeView => ({
   conditionsVersion: nn(r.conditions_version),
   note: (r.note as string) ?? null,
   createdAt: iso(r.created_at) as string,
+  linkCheck: r.lc_at == null && r.lc_status == null ? null : { ok: Boolean(r.lc_ok), status: nn(r.lc_status), at: iso(r.lc_at), note: (r.lc_note as string) ?? null, access: r.lc_status == null ? "unknown" : [401, 403, 429, 999].includes(n(r.lc_status)) ? "blocked" : "open" },
 });
 
 export async function getTrades(q: Queryable, limit = 200): Promise<TradeView[]> {
-  const r = await q.query<Row>("select t.*, s.name as source_name from anchor.trades t left join anchor.sources s on s.id = t.source_id order by coalesce(t.entry_at, t.created_at) desc, t.id desc limit $1", [limit]);
+  const r = await q.query<Row>("select t.*, s.name as source_name, ni.url_status as lc_status, ni.url_verified as lc_ok, ni.url_verified_at as lc_at, ni.verify_note as lc_note from anchor.trades t left join anchor.sources s on s.id = t.source_id left join anchor.news_items ni on ni.id = t.news_id order by coalesce(t.entry_at, t.created_at) desc, t.id desc limit $1", [limit]);
   return r.map(tradeFrom);
 }
 
