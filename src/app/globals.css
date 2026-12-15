@@ -362,7 +362,7 @@ abbr { text-decoration: none; }
 .brand__sub { font: 600 0.62rem/1.6 var(--font-u); letter-spacing: 0.22em; text-transform: uppercase; color: var(--brass); }
 .nav { display: flex; gap: 4px; flex-wrap: wrap; }
 .theme { display: inline-flex; padding: 3px; gap: 2px; border: 1px solid var(--line2); border-radius: 999px; background: var(--t1); }
-.theme__btn { all: unset; box-sizing: border-box; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; color: var(--mute); cursor: pointer; transition: background 0.2s, color 0.2s; }
+.theme__btn { all: unset; box-sizing: border-box; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%; color: var(--mute); cursor: pointer; transition: background 0.2s, color 0.2s; }
 .theme__btn:hover { color: var(--ink); background: var(--t2); }
 .theme__btn.is-on { color: var(--brass-ink); background: var(--brass-soft); box-shadow: inset 0 0 0 1px var(--brass-line); }
 .theme__btn:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
@@ -1003,3 +1003,7 @@ abbr { text-decoration: none; }
 
 #main:focus { outline: none; }
 .foot a, footer a { display: inline-block; padding: 12px 6px; }
+
+.newslink { min-height: 24px; padding: 3px 0; }
+.how__where a { display: inline-block; padding: 6px 0; }
+.footer__links a { display: inline-block; padding: 12px 8px; }

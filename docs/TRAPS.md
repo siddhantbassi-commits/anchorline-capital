@@ -30,3 +30,5 @@ Written as the examiner's playbook before the build and checked against the code
 | 24 | A change waiting to start is wiped | "From Thursday cap 5%", then "avoid energy" on Wednesday | Later changes build on what will be in force then, and an immediate change is carried into waiting ones | `tests/defence2.test.ts` |
 | 25 | A position left without its stop | The first stop order is refused | The monitor re-places a missing stop every minute, adopting one that already exists | `tests/defence2.test.ts` |
 | 26 | Reason text differs from the broker's records | Plan said 24 shares, 21 were bought | The fill figures are appended to the reason when the order fills | `tests/defence2.test.ts` |
+| 27 | A change that is only temporary | "Pause buying until Monday" | The reader returns an end date; the handler saves a second version that restores the earlier values on that day | `tests/defence3.test.ts`, `scripts/mail-sequences-live.mts` |
+| 28 | Contradiction inside one email | "Cap at 5%. Also cap at 20%." | The more cautious value is applied and the conflict is reported | `scripts/mail-sequences-live.mts` |

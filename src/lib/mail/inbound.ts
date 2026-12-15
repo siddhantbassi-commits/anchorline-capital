@@ -145,6 +145,25 @@ export async function handleInbound(q: Queryable, mail: InboundMail, deps: Handl
       status = "applied";
       applied = { ...((applied as object | null) ?? {}), carried: carried.length };
     }
+    // A temporary change ("pause until Monday"): the settings it moved go back to what they were on the day it ends.
+    const until = reading.until_date && /^\d{4}-\d{2}-\d{2}$/.test(reading.until_date) ? reading.until_date : null;
+    if (version != null && until && until > nyDate(effectiveFrom)) {
+      const endsAt = nyWallToUtc(until, 9, 30);
+      const inverse: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(patch)) {
+        if (k === "addExcludedSectors") inverse.removeExcludedSectors = v;
+        else if (k === "removeExcludedSectors") inverse.addExcludedSectors = v;
+        else if (k === "addExcludedTickers") inverse.removeExcludedTickers = v;
+        else if (k === "removeExcludedTickers") inverse.addExcludedTickers = v;
+        else inverse[k] = (basis.params as unknown as Record<string, unknown>)[k];
+      }
+      const atEnd = await currentConditions(q, endsAt);
+      const back = mergeConditions(atEnd.params, inverse as ConditionPatch);
+      if (back.changes.length > 0) {
+        await saveConditions(q, back.next, `${back.changes.join(" ")} (the temporary change ends)`, "email", id, endsAt);
+        lines.push(`This is temporary: from the US open on ${until} it goes back: ${back.changes.join(" ")}`);
+      }
+    }
     const liq = reading.liquidate;
     if (liq && (liq.all || liq.tickers.length)) {
       const notBefore = effectiveFrom > now ? effectiveFrom.toISOString() : null;

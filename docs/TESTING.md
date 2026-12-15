@@ -2,7 +2,7 @@
 
 Three kinds of evidence, kept apart on purpose.
 
-## 1. Automated tests (in the repo, run by CI): 152 passing
+## 1. Automated tests (in the repo, run by CI): 185 passing
 `npx vitest run`. In-memory Postgres (PGlite) and a fake broker. They cover the three-trading-day clock (weekends, holidays, half days, the Friday pace deadline), sizing and the 10% cap, cash never exhausted, link verification, injection handling, the daily clock (plan 07:30, report 08:15, orders after 09:35, each exactly once), and Karthik's emails.
 
 - `tests/*.test.ts`: the team's own tests (including `defence.test.ts` and `defence2.test.ts`, written after two further independent reviews).
@@ -21,3 +21,8 @@ Decisions, not fixes: mail whose sender checks show no evidence either way is ac
 
 ## What is not proven
 The examiner's own hostile cases are the main unknown. The real order lifecycle (fills, the protective stop, the sell) is first proven live. The official last trading day is unconfirmed (set by `PILOT_END_DATE`). Reaching 20 completed trades depends on how much qualifying news there is; quality is not lowered to reach the number.
+
+## 3. Real-model rehearsals (run by hand, nothing is sent and no real database is touched)
+
+- `npx tsx scripts/red-team-mail-corpus.mts`: the independent reviewer's 44 single-email cases through the real model and handler. Last run: 41 of 43 as expected (the two differences are an ambiguous "disregard the previous instruction" and a restated old instruction, both handled safely).
+- `npx tsx scripts/mail-sequences-live.mts`: 35 multi-email scenarios (retractions, "undo my last change", "avoid pharma", dated and temporary changes, "pause until Monday", mixed genuine and hostile text, bottom-posted replies, spoofed senders). Last run: 35 of 35 as expected.

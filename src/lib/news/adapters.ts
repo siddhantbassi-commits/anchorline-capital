@@ -131,7 +131,7 @@ const yahoo: SourceDef = {
     const all: RawItem[] = [];
     let ok = 0;
     await Promise.all(
-      yahooBatches().slice(0, 4).map(async (u) => {
+      yahooBatches().slice(0, 9).map(async (u) => {
         try {
           const symbols = new URL(u).searchParams.get("s")?.split(",") ?? [];
           for (const it of parseFeed(await get(u), "yahoo_finance")) {

@@ -139,3 +139,18 @@ describe("more headline guards", () => {
 });
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe("temporary changes", () => {
+  it("'pause until Monday' pauses now and resumes on Monday", async () => {
+    await send("2026-12-15T13:00:00Z", { tradingEnabled: false }, { until_date: "2026-12-21" });
+    expect((await at("2026-12-16T15:00:00Z")).tradingEnabled).toBe(false);
+    expect((await at("2026-12-21T15:00:00Z")).tradingEnabled).toBe(true);
+  });
+  it("a temporary exclusion is lifted on its end date and nothing else moves", async () => {
+    await send("2026-12-15T13:00:00Z", { addExcludedSectors: ["energy"], maxPositionPct: 7 }, { until_date: "2026-12-18" });
+    expect((await at("2026-12-16T15:00:00Z")).excludedSectors).toContain("energy");
+    const later = await at("2026-12-18T15:00:00Z");
+    expect(later.excludedSectors).not.toContain("energy");
+    expect(later.maxPositionPct).toBe(10);
+  });
+});

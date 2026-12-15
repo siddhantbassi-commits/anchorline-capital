@@ -187,6 +187,8 @@ export function CostSection({ cost }: { cost: CostDay[] }) {
   );
 }
 
+const AUDIT_LABEL: Record<string, string> = { ingest: "News fetched", reader: "News read", plan: "Plan", order: "Order", fill: "Bought", execute: "Open", close: "Sold", conditions: "Rules", email: "Email", slow: "Slow step", error: "Problem", learn: "Learning", report: "Report", health: "Health" };
+
 export function AuditSection({ audit }: { audit: { ts: string; kind: string; message: string }[] }) {
   if (audit.length === 0) return <div className="empty"><p className="empty__title">The audit trail is empty</p><p>Every order, fill, exit, email and rule change is written here the moment it happens.</p></div>;
   return (
@@ -195,7 +197,7 @@ export function AuditSection({ audit }: { audit: { ts: string; kind: string; mes
         {audit.map((a, i) => (
           <li key={`${a.ts}-${i}`}>
             <time className="audit__time num">{fmtDateTime(a.ts)}</time>
-            <span className={`audit__kind audit__kind--${a.kind}`}>{a.kind}</span>
+            <span className={`audit__kind audit__kind--${a.kind}`}>{AUDIT_LABEL[a.kind] ?? a.kind}</span>
             <span className="audit__msg">{a.message}</span>
           </li>
         ))}
