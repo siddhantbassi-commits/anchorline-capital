@@ -28,7 +28,10 @@ export function prepareConnection(url: string): { connectionString: string; ssl:
 
 export async function createPgDb(url: string, opts: { max?: number } = {}): Promise<Db> {
   const pgModule = await import("pg");
-  const { Pool } = pgModule.default;
+  const { Pool, types } = pgModule.default;
+  // Behave like the in-memory test database: plain YYYY-MM-DD for dates (no local-time shifting) and numbers for bigint ids and counts.
+  types.setTypeParser(1082, (v: string) => v);
+  types.setTypeParser(20, (v: string) => Number(v));
   const conn = prepareConnection(url);
   const pool = new Pool({
     connectionString: conn.connectionString,

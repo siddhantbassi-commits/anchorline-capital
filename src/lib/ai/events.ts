@@ -68,7 +68,8 @@ export async function readPendingNews(q: Queryable, limit = 60): Promise<ReadRep
      order by published_at desc nulls last limit $1`,
     [limit],
   );
-  const items = rows as unknown as Pending[];
+  // Postgres returns bigint ids as text; the model answers with numbers. Normalise once so they can be matched.
+  const items = rows.map((r) => ({ ...(r as unknown as Pending), id: Number(r.id) }));
   const rep: ReadReport = { read: 0, events: 0, tradable: 0 };
   for (let i = 0; i < items.length; i += 10) {
     const batch = items.slice(i, i + 10);
@@ -84,7 +85,9 @@ export async function readPendingNews(q: Queryable, limit = 60): Promise<ReadRep
       continue;
     }
     for (const b of clean) {
-      const r = out.data.items.find((x) => x.id === b.id);
+      const r = out.data.items.find((x) => Number(x.id) === b.id);
+      // If the model answered for nothing at all, leave the items to be tried again rather than losing them.
+      if (!r && out.data.items.length === 0) continue;
       rep.read++;
       await q.query("update anchor.news_items set processed = true where id = $1", [b.id]);
       if (!r) continue;
