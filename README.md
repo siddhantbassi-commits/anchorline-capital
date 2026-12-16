@@ -6,7 +6,7 @@ An autonomous system that reads public company news, trades a **$100,000 Alpaca 
 - Dashboards: `/karthik` (everything), `/family` (a family's share), `/anand` (owner summary). No login.
 - Health: `/api/health`
 - Code: https://github.com/siddhantbassi-commits/anchorline-capital (public)
-- Pilot window: the submission deadline was extended, so the system went live on Tue 15 Dec 2026 and runs on every US trading day until `PILOT_END_DATE` (set to Mon 21 Dec, to be confirmed against the official window). Mon 14 Dec had already passed. The 20-trade pace target is checked against Fri 18 Dec, the last day the brief names.
+- Pilot window: the submission deadline was extended, so the system went live on Tue 15 Dec 2026 and runs on every US trading day until `PILOT_END_DATE` (set to Sun 20 Dec, confirmed with the course team on 16 Dec; the last trading session is Fri 18 Dec, when every position still open is closed before the close). Mon 14 Dec had already passed. The 20-trade pace target is checked against Fri 18 Dec, the last day the brief names.
 - Family pages: `/family` lists all 14 family links; they are open on purpose so any one can be opened without a login.
 
 ## The idea in one line
@@ -66,4 +66,4 @@ Production needs the variables in `docs/ENVIRONMENT.md`. `npm run db:migrate` ap
 
 - On the first morning (15 Dec) the builder reviewed the plan by hand and withdrew six weak ideas before the open (a reaffirmation is not a raise, a buyer is not a target, a market roundup, a subsidy is not a contract win, and a run of similar upgrades). Each shows as withdrawn with its reason, and a correction email went to the committee. The system now checks those cases itself.
 - Some news publishers refuse automated link checks or put articles behind a members' login. From 16 Dec the system leaves out an idea whose only article cannot be opened by a script, unless another article about the same event opens.
-- The pilot window is not confirmed with the course team. The pace target is measured to Fri 18 Dec; the system keeps trading until `PILOT_END_DATE`.
+- The pilot window was extended by the course team to Sun 20 Dec. Because that is a weekend, Fri 18 Dec is the last session; the pace target is measured to that day, and positions bought on it are closed the same day.

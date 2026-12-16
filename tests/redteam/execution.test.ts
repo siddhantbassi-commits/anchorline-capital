@@ -154,7 +154,7 @@ describe("RT-EXEC-6 no plan means no report", () => {
 });
 
 describe("RT-EXEC-7 pilot window and three-day rule dates (documentation tests, these should pass)", () => {
-  it("a Friday entry runs to Tuesday by the three-day rule, but the pilot end (Mon 21 Dec) sells it earlier", async () => {
+  it("a Friday entry is closed the same day, because the pilot ends on the weekend (Sun 20 Dec)", async () => {
     const broker = new FakeBroker();
     broker.setPrice("ACME", 50, 49.8);
     await addNews(db, "ACME", "ACME raises full year outlook", "ACME raises full year outlook above prior guidance", "guidance_raise", 3, "alpaca_news", 0.9, at("2026-12-18T13:00:00Z"));
@@ -163,9 +163,9 @@ describe("RT-EXEC-7 pilot window and three-day rule dates (documentation tests, 
     for (const o of broker.orders) o.filledAt = "2026-12-18T14:40:30Z"; // the fake stamps the real clock; pin it to the scenario day
     await reconcile(db, broker, at("2026-12-18T14:41:00Z"));
     const [t] = await tradesByStatus(db, ["open"]);
-    expect(t.exitBy).toBe("2026-12-22");
-    await monitor(db, broker, at("2026-12-21T20:41:00Z")); // Monday 15:41 NY
-    await reconcile(db, broker, at("2026-12-21T20:42:00Z"));
+    expect(t.exitBy).toBe("2026-12-18");
+    await monitor(db, broker, at("2026-12-18T20:41:00Z")); // Friday 15:41 NY
+    await reconcile(db, broker, at("2026-12-18T20:42:00Z"));
     expect((await tradesByStatus(db, ["closed"])).length).toBe(1);
   });
   it("closeTrade never sells more than is held", async () => {

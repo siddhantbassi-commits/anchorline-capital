@@ -77,6 +77,13 @@ export function addTradingDays(date: string, n: number): string {
   return cur;
 }
 
+/** The last trading day on or before a date (a Sunday pilot end means the Friday before it). */
+export function lastTradingDayOnOrBefore(date: string): string {
+  let cur = date;
+  while (!isTradingDay(cur)) cur = addCalendarDays(cur, -1);
+  return cur;
+}
+
 export const nextTradingDay = (date: string): string => addTradingDays(date, 1);
 export const prevTradingDay = (date: string): string => addTradingDays(date, -1);
 

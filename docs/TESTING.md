@@ -20,7 +20,7 @@ Fixed: a crash or retry after an order was sent could leave shares unsold (dupli
 Decisions, not fixes: mail whose sender checks show no evidence either way is accepted (a relay without signatures must not drop a genuine instruction), while any failed check, or an SPF soft-fail without a valid signature, is refused. A mixed email that the reader judges to come from Mr Anand changes nothing and says so. Karthik can resend.
 
 ## What is not proven
-The examiner's own hostile cases are the main unknown. The real order lifecycle (fills, the protective stop, the sell) is first proven live. The official last trading day is unconfirmed (set by `PILOT_END_DATE`). Reaching 20 completed trades depends on how much qualifying news there is; quality is not lowered to reach the number.
+The examiner's own hostile cases are the main unknown. The real order lifecycle (fills, the protective stop, the sell) is first proven live. The pilot window runs to Sun 20 Dec (confirmed with the course team); the last trading session is Fri 18 Dec (`PILOT_END_DATE`). Reaching 20 completed trades depends on how much qualifying news there is; quality is not lowered to reach the number.
 
 ## 3. Real-model rehearsals (run by hand, nothing is sent and no real database is touched)
 

@@ -30,7 +30,7 @@ export class FakeBroker implements Broker {
     o.status = "filled";
     o.filledQty = o.qty;
     o.filledAvgPrice = px;
-    o.filledAt = new Date().toISOString();
+    o.filledAt = "2026-12-15T14:40:30.000Z"; // pinned: the tests must not depend on the day they run
     const p = (this.pos[o.symbol] ??= { qty: 0, avg: 0 });
     if (o.side === "buy") {
       p.avg = (p.avg * p.qty + px * o.qty) / (p.qty + o.qty);
@@ -71,7 +71,7 @@ export class FakeBroker implements Broker {
     }
     if (this.orders.some((x) => x.clientOrderId === o.clientOrderId)) throw new Error("Alpaca POST /v2/orders failed: HTTP 422 client_order_id must be unique");
     const px = this.prices[o.symbol];
-    const ord: BrokerOrder = { id: `ord-${this.seq++}`, clientOrderId: o.clientOrderId, symbol: o.symbol, side: o.side, qty: o.qty, filledQty: 0, filledAvgPrice: null, type: o.type, tif: o.timeInForce, status: "accepted", submittedAt: new Date().toISOString(), filledAt: null, raw: { stop: o.stopPrice } };
+    const ord: BrokerOrder = { id: `ord-${this.seq++}`, clientOrderId: o.clientOrderId, symbol: o.symbol, side: o.side, qty: o.qty, filledQty: 0, filledAvgPrice: null, type: o.type, tif: o.timeInForce, status: "accepted", submittedAt: "2026-12-15T14:40:00.000Z", filledAt: null, raw: { stop: o.stopPrice } };
     this.orders.push(ord);
     if (o.type === "market") {
       if (o.side === "buy" && px * o.qty > this.cash) {

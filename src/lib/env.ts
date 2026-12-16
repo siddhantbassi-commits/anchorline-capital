@@ -61,7 +61,7 @@ export function getEnv(source: NodeJS.ProcessEnv = process.env): Env {
     killSwitch: bool(source.TRADING_KILL_SWITCH),
     tradingMode: str(source.TRADING_MODE, "live-paper") === "dry-run" ? "dry-run" : "live-paper",
     pilotStart: str(source.PILOT_START_DATE, "2026-12-15"),
-    pilotEnd: str(source.PILOT_END_DATE, "2026-12-21"),
+    pilotEnd: str(source.PILOT_END_DATE, "2026-12-20"),
     isProduction: source.NODE_ENV === "production",
     onVercel: Boolean(source.VERCEL),
     commit: str(source.VERCEL_GIT_COMMIT_SHA || source.COMMIT_SHA || source.NEXT_PUBLIC_COMMIT_SHA),

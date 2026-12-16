@@ -35,11 +35,17 @@ describe("hold limit", () => {
   it("counts the entry day as day one", () => {
     expect(computeExitBy("2026-12-15", 3)).toBe("2026-12-17");
     expect(computeExitBy("2026-12-17", 3)).toBe("2026-12-18"); // a Thursday buy would run to Monday: it is sold by the Friday pace deadline instead (still within 3 days)
-    expect(computeExitBy("2026-12-18", 3)).toBe("2026-12-22"); // Friday entry: day 1 Fri, day 2 Mon, day 3 Tue
+    expect(computeExitBy("2026-12-18", 3)).toBe("2026-12-18"); // the pilot ends Sunday 20 Dec, so a Friday entry is closed that same day (the pilot's last session)
     expect(computeExitBy("2026-12-22", 3)).toBe("2026-12-24");
     expect(computeExitBy("2026-12-15", 1)).toBe("2026-12-15");
   });
   const t = { ticker: "A", entryDate: "2026-12-15", exitBy: "2026-12-17", entryPrice: 100, stopPrice: 96.5, targetPrice: 105 };
+  it("closes everything on the last trading day when the pilot ends on a weekend", () => {
+    const f = { ticker: "A", entryDate: "2026-12-18", exitBy: "2026-12-18", entryPrice: 100, stopPrice: 96.5, targetPrice: 105 };
+    expect(exitVerdict({ ...f, entryDate: "2026-12-17", exitBy: "2026-12-21" }, 101, new Date("2026-12-17T20:45:00Z"), 3, "2026-12-20").exit).toBe(false);
+    expect(exitVerdict({ ...f, entryDate: "2026-12-17", exitBy: "2026-12-21" }, 101, new Date("2026-12-18T20:45:00Z"), 3, "2026-12-20").exit).toBe(true);
+    expect(exitVerdict(f, 101, new Date("2026-12-18T15:00:00Z"), 3, "2026-12-20").exit).toBe(false); // 10:00 NY, before the forced sell
+  });
   it("sells on the last day before the close, and always after it", () => {
     expect(exitVerdict(t, 101, new Date("2026-12-16T15:00:00Z"), 3, null).exit).toBe(false);
     expect(exitVerdict(t, 101, new Date("2026-12-17T20:45:00Z"), 3, null).reason).toBe("time_limit"); // 15:45 NY

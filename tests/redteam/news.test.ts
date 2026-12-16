@@ -121,18 +121,20 @@ describe("RT-NEWS-4 TRADING_MODE=dry-run", () => {
 });
 
 describe("RT-NEWS-5 pilot window", () => {
-  it("[INFO] Monday 14 Dec (the first day in the brief) is outside PILOT_START_DATE=2026-12-15; Monday 21 Dec (outside the brief's window) is inside the default PILOT_END_DATE", async () => {
+  it("[INFO] Monday 14 Dec (the first day in the brief) is outside PILOT_START_DATE=2026-12-15; Friday 18 Dec (the last trading day before the confirmed end, Sun 20 Dec) is planned, and Monday 21 Dec is not", async () => {
     const broker = new FakeBroker();
     broker.setPrice("ACME", 50, 49.8);
     await addNews(db, "ACME", "ACME raises full year outlook", "ACME raises full year outlook above prior guidance", "guidance_raise", 3, "alpaca_news", 0.9, at("2026-12-14T13:00:00Z"));
     await runTick(db, broker, at("2026-12-14T13:00:00Z"));
     const mon14 = (await db.query("select 1 from anchor.plans where trade_date = '2026-12-14'")).length;
+    await runTick(db, broker, at("2026-12-18T13:00:00Z"));
+    const fri18 = (await db.query("select 1 from anchor.plans where trade_date = '2026-12-18'")).length;
     await runTick(db, broker, at("2026-12-21T13:00:00Z"));
     const mon21 = (await db.query("select 1 from anchor.plans where trade_date = '2026-12-21'")).length;
-    console.log(`RT-NEWS-5: plan on Mon 14 Dec: ${mon14}; plan on Mon 21 Dec: ${mon21}`);
-    // Decision (pending confirmation from Mesa): 14 Dec was missed and cannot be replayed; the end date is a setting (PILOT_END_DATE).
-    // The team's working assumption is that sessions run to Mon 21 Dec, so a plan on 21 Dec is expected. Change this line if Mesa says the window ends on 18 Dec.
+    console.log(`RT-NEWS-5: plan on Mon 14 Dec: ${mon14}; Fri 18 Dec: ${fri18}; Mon 21 Dec: ${mon21}`);
+    // 14 Dec was missed and cannot be replayed. Mesa confirmed on 16 Dec that the pilot runs until Sunday 20 Dec (PILOT_END_DATE), so Friday 18 Dec is the last session.
     expect(mon14).toBe(0);
-    expect(mon21).toBe(1);
+    expect(fri18).toBe(1);
+    expect(mon21).toBe(0);
   });
 });

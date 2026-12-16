@@ -185,7 +185,7 @@ export function buildReason(c: CandidateRow, ctx: { qty: number; notional: numbe
     `Buying ${c.ticker}${c.company ? ` (${c.company})` : ""} because ${c.sourceName} reported on ${pub}: “${c.quote}”`,
     `We read this as ${EVENT_LABEL[c.eventType] ?? c.eventType}, a positive event for the stock.`,
     `Why it ranked: score ${c.score.toFixed(2)} (event type prior ${(EVENT_PRIORS[c.eventType] ?? 0).toFixed(2)}, reading confidence ${c.confidence.toFixed(2)}, size of news ${c.magnitude.toFixed(2)}, source trust ${(c.trust * 100).toFixed(0)}%, freshness ${(c.parts.freshness ?? 0).toFixed(2)}); ${gap}.`,
-    `Plan: about ${ctx.qty} shares (≈$${ctx.notional.toFixed(0)}, ${share}% of the portfolio, under the cap), sold by ${ctx.exitBy} at the latest, with a stop at $${ctx.stop.toFixed(2)} and a target at $${ctx.target.toFixed(2)}.`,
+    `Plan: about ${ctx.qty} shares (≈$${ctx.notional.toFixed(0)}, ${share}% of the portfolio, under the cap), sold by ${ctx.exitBy} at the latest${ctx.exitBy === nyDate(ctx.now) ? " (the pilot ends after this session, so the position is closed before today's close)" : ""}, with a stop at $${ctx.stop.toFixed(2)} and a target at $${ctx.target.toFixed(2)}.`,
     `Source link: ${c.url} (${ctx.verifyNote})`,
   ].join(" ");
 }

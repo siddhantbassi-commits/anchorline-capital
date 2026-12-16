@@ -15,6 +15,6 @@ Names only. Values live in `.env.local` (never committed), Vercel (production) a
 | `MAIL_MODE` | `sandbox` stores mail and sends nothing. | no | `live` |
 | `CRON_SECRET` | Shared secret for `POST /api/worker/tick`. | yes | none (endpoint answers 401) |
 | `APP_URL` | Public address, used for links in emails. | no | none |
-| `PILOT_START_DATE`, `PILOT_END_DATE` | Window in which new plans are made. Positions still open after the end are sold on schedule. | no | 2026-12-15, 2026-12-21 |
+| `PILOT_START_DATE`, `PILOT_END_DATE` | Window in which new plans are made. Positions still open after the end are sold on schedule. | no | 2026-12-15, 2026-12-20 |
 | `TRADING_KILL_SWITCH` | `1` stops all new buying immediately. Exits continue. | no | off |
 | `TRADING_MODE` | `live-paper` or `dry-run`. | no | `live-paper` |
