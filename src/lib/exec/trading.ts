@@ -408,7 +408,18 @@ export async function monitor(q: Queryable, broker: Broker, now: Date): Promise<
   }
   // A position that has no resting stop at the broker (the first attempt failed, or a partial fill never got one) gets one now, and again every minute until it has one.
   try {
-    const bare = (await tradesByStatus(q, ["open"])).filter((t) => !t.protectiveOrderId && t.qty > 0 && t.stopPrice != null);
+    const openRows = await tradesByStatus(q, ["open"]);
+    const workingNow = openRows.some((t) => t.protectiveOrderId) ? await broker.listOrders({ status: "open" }) : [];
+    // A recorded stop that the broker has cancelled (a cancel that was still pending when an exit was attempted) is forgotten, so a fresh one is placed.
+    for (const t of openRows) {
+      if (!t.protectiveOrderId || workingNow.some((o) => o.id === t.protectiveOrderId)) continue;
+      const so = await broker.getOrder(t.protectiveOrderId).catch(() => null);
+      if (so && ["canceled", "expired", "rejected"].includes(so.status)) {
+        await q.query("update anchor.trades set protective_order_id = null where id = $1", [t.id]);
+        t.protectiveOrderId = null;
+      }
+    }
+    const bare = openRows.filter((t) => !t.protectiveOrderId && t.qty > 0 && t.stopPrice != null);
     if (bare.length) {
       const working = await broker.listOrders({ status: "open" });
       for (const t of bare) {
